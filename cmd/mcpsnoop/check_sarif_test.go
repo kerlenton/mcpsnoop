@@ -435,8 +435,8 @@ func TestCheckSARIFRejectsAnUnknownFormat(t *testing.T) {
 	if stdout != "" {
 		t.Fatalf("stdout = %q, want empty", stdout)
 	}
-	if !strings.Contains(stderr, "--format must be text, junit, or sarif") {
-		t.Fatalf("stderr = %q, want all three formats named", stderr)
+	if !strings.Contains(stderr, "--format must be text, junit, sarif, or json") {
+		t.Fatalf("stderr = %q, want every format named", stderr)
 	}
 }
 

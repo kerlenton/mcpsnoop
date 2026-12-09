@@ -51,6 +51,7 @@ const (
 	checkFormatText  checkOutputFormat = "text"
 	checkFormatJUnit checkOutputFormat = "junit"
 	checkFormatSARIF checkOutputFormat = "sarif"
+	checkFormatJSON  checkOutputFormat = "json"
 )
 
 type checkSummary struct {
@@ -138,6 +139,14 @@ func newCheckCmd() *cobra.Command {
 				if checkFailed(summaries, signals) {
 					anyFailed = true
 				}
+			case checkFormatJSON:
+				if err := writeCheckJSON(cmd.OutOrStdout(), sessionLog, summaries, signals, assertionFailures); err != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), "mcpsnoop check:", err)
+					return exitCode(2)
+				}
+				if checkFailed(summaries, signals) {
+					anyFailed = true
+				}
 			default:
 				for i, summary := range summaries {
 					fmt.Fprintf(cmd.OutOrStdout(), "session %s: errors=%d invalid=%d warnings=%d mismatches=%d pending=%d late_results=%d deprecated=%d missing_frames=%d schema_findings=%d annotation_findings=%d duplicates=%d\n",
@@ -189,7 +198,7 @@ func newCheckCmd() *cobra.Command {
 	}
 	cmd.Flags().SortFlags = false
 	cmd.Flags().StringVar(&failOn, "fail-on", "error,invalid,warn", "comma-separated signals to fail on, any of error, invalid, warn, mismatch, pending, late-result, duplicate, drift, loosened, deprecated, incomplete, schema, annotations")
-	cmd.Flags().StringVar(&formatFlag, "format", string(checkFormatText), "output format, one of text, junit, or sarif")
+	cmd.Flags().StringVar(&formatFlag, "format", string(checkFormatText), "output format, one of text, junit, sarif, or json")
 	cmd.Flags().StringVar(&baselineDir, "baseline", "", "tool-baseline directory to compare against (default: the mcpsnoop state dir); point CI at a persisted or checked-in directory")
 	cmd.Flags().DurationVar(&assertions.maxDuration, "max-duration", 0, "fail if any completed tool call exceeds this wall-clock duration, including time a user spent answering an elicitation (e.g. 500ms), disabled when zero")
 	cmd.Flags().DurationVar(&assertions.maxServerDuration, "max-server-duration", 0, "fail if the server's own share of any completed tool call exceeds this duration, excluding time the client took to answer, disabled when zero")
@@ -355,8 +364,10 @@ func parseCheckOutputFormat(value string) (checkOutputFormat, error) {
 		return checkFormatJUnit, nil
 	case checkFormatSARIF:
 		return checkFormatSARIF, nil
+	case checkFormatJSON:
+		return checkFormatJSON, nil
 	default:
-		return "", fmt.Errorf("--format must be text, junit, or sarif, got %q", value)
+		return "", fmt.Errorf("--format must be text, junit, sarif, or json, got %q", value)
 	}
 }
 

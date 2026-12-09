@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/kerlenton/mcpsnoop/main/docs/check-report.schema.json",
+  "title": "mcpsnoop check report",
+  "description": "The document mcpsnoop check --format json writes. Fields are only ever added and never change meaning, so a reader ignores the ones it does not know. schema_version moves only when a field changes meaning or goes away.",
+  "type": "object",
+  "required": ["schema_version", "outcome", "failed_signals", "sessions"],
+  "properties": {
+    "schema_version": {
+      "description": "The version of the report's shape, 1.",
+      "type": "integer",
+      "const": 1
+    },
+    "outcome": {
+      "description": "passed when no session failed a signal named in --fail-on and none broke an assertion, failed otherwise. The exit code says the same thing.",
+      "enum": ["passed", "failed"]
+    },
+    "failed_signals": {
+      "description": "Every signal some session failed, in the order the text report counts them. Empty when the run passed.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "sessions": {
+      "description": "One entry per session checked, oldest first.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/session" }
+    }
+  },
+  "$defs": {
+    "session": {
+      "type": "object",
+      "required": ["id", "failed", "counts", "findings", "assertions", "baseline"],
+      "properties": {
+        "id": {
+          "description": "The session id, the same one the other formats name.",
+          "type": "string"
+        },
+        "label": {
+          "description": "The server label the capture was recorded under.",
+          "type": "string"
+        },
+        "file": {
+          "description": "The log the session was read from, as it was given on the command line. Left out for stdin.",
+          "type": "string"
+        },
+        "failed": {
+          "description": "The signals this session failed, which are the ones named in --fail-on with a non-zero count.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "counts": {
+          "description": "One entry per signal, by name, whether or not it is gating. The names and values are the counts the text report prints.",
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "findings": {
+          "description": "Every finding of the session, complete rather than capped, in the order the SARIF report lists its results.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/finding" }
+        },
+        "assertions": {
+          "description": "One message per assertion the session broke.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "baseline": { "$ref": "#/$defs/baseline" }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["signal", "text"],
+      "properties": {
+        "signal": {
+          "description": "The signal that counted this finding.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "The frame the finding is anchored at, left out when it has none. The envelope with that seq holds the frame.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "tool": {
+          "description": "The tool the finding is about, for one about an advertised tool or a tool call.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "The kind of finding within its signal, such as oneOf under schema or unannotated under annotations.",
+          "type": "string"
+        },
+        "text": {
+          "description": "What the finding says, in the words the SARIF result for it uses. A value the wire chose is quoted when it holds something that would not print as itself.",
+          "type": "string"
+        }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "required": ["created"],
+      "properties": {
+        "created": {
+          "description": "True when this run recorded a first-seen tool baseline, so drift and loosened verified nothing.",
+          "type": "boolean"
+        },
+        "unverified": {
+          "description": "The parts of a tool definition the baseline holds no record of.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "error": {
+          "description": "Why the baseline could not be read, when it could not.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

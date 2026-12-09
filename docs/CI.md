@@ -14,7 +14,7 @@ capture incomplete, schemas that travel badly across clients, or tools that
 declare their behaviour badly or not at all.
 
 ```bash
-mcpsnoop check [--format text|junit|sarif] [--fail-on error,invalid,warn,mismatch,pending,late-result,duplicate,drift,loosened,deprecated,incomplete,schema,annotations] [session-id|log.jsonl|directory|-]...
+mcpsnoop check [--format text|junit|sarif|json] [--fail-on error,invalid,warn,mismatch,pending,late-result,duplicate,drift,loosened,deprecated,incomplete,schema,annotations] [session-id|log.jsonl|directory|-]...
 ```
 
 `error`, `invalid` and `warn` fail the check on their own. The rest are opt-in.
@@ -345,7 +345,44 @@ Committing a capture you want rendered in full is the only way to get one.
 Code scanning rejects a file whose run holds more than 25,000 results and
 displays only the top 5,000 of what it accepts, so the report is capped at 5,000:
 the findings the gate failed on first, then a `mcpsnoop/report-truncated` result
-saying how many were left out. The text and junit formats stay complete.
+saying how many were left out. The text, junit and json formats stay complete.
+
+`--format json` writes the run for a program to read: the outcome, the signals
+that failed, and per session the count of every signal, every finding with the
+frame it is anchored at, the assertion failures, and what the tool baseline was
+worth to the run. Nothing is capped, and the report holds no timestamp, so two
+runs over one log produce the same bytes.
+
+```json
+{
+  "schema_version": 1,
+  "outcome": "failed",
+  "failed_signals": ["error"],
+  "sessions": [
+    {
+      "id": "build-agent",
+      "failed": ["error"],
+      "counts": {"error": 1, "invalid": 0},
+      "findings": [
+        {
+          "signal": "error",
+          "seq": 12,
+          "text": "tools/call search (id 4) ended in an error: upstream timed out (code -32603)"
+        }
+      ],
+      "assertions": [],
+      "baseline": {"created": false}
+    }
+  ]
+}
+```
+
+`counts` holds one entry per signal, two of them shown here. A finding about an
+advertised tool also carries `tool` and `kind`, and one read from a named file
+names it under `file`. The shape is written down in
+[check-report.schema.json](check-report.schema.json), and a test holds the report
+to it. Fields are only ever added, so a reader ignores the ones it does not know,
+the way it reads a capture.
 
 ## Or wire it up yourself
 

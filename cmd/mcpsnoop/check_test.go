@@ -217,14 +217,14 @@ func TestCheckJUnitHonorsFailOn(t *testing.T) {
 }
 
 func TestCheckRejectsUnknownFormat(t *testing.T) {
-	code, stdout, stderr := executeCheck(t, []string{"--format", "json", "-"}, "{}\n")
+	code, stdout, stderr := executeCheck(t, []string{"--format", "yaml", "-"}, "{}\n")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2", code)
 	}
 	if stdout != "" {
 		t.Fatalf("stdout = %q, want empty", stdout)
 	}
-	if !strings.Contains(stderr, "mcpsnoop check: --format must be text, junit, or sarif") {
+	if !strings.Contains(stderr, "mcpsnoop check: --format must be text, junit, sarif, or json") {
 		t.Fatalf("stderr = %q, want --format error", stderr)
 	}
 }

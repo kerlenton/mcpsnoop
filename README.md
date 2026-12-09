@@ -305,7 +305,7 @@ check without the action, the signals it can fail on and the exit codes are in
 
 | Page | What is in it |
 |---|---|
-| [Checking sessions in CI](docs/CI.md) | replaying a recording against every build, every signal `check` can fail on, exit codes, assertions, JUnit and SARIF reports, comparing two sessions, and wiring it up without the action |
+| [Checking sessions in CI](docs/CI.md) | replaying a recording against every build, every signal `check` can fail on, exit codes, assertions, JUnit, SARIF and JSON reports, comparing two sessions, and wiring it up without the action |
 | [OpenTelemetry and Prometheus](docs/OPENTELEMETRY.md) | the spans and what they carry, streaming them to a collector, and live tool metrics |
 | [Using mcpsnoop](docs/USING.md) | keys, filtering, export formats, replay, what a server asked your user for, cost in context, stats across captures, what each client actually sends, the server inventory, remote machines and the config file |
 | [Redaction](docs/REDACTION.md) | scrubbing secrets, during capture or from a capture you already have |

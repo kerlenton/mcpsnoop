@@ -242,7 +242,7 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	// request that repeated it.
 	for _, d := range summary.duplicates {
 		b.frame(sessionID, checkDuplicate,
-			fmt.Sprintf("session %s frame %d: tool %q %s", sessionID, d.Seq, d.Tool, d.Phrase()), d.Seq)
+			fmt.Sprintf("session %s frame %d: %s", sessionID, d.Seq, duplicateFindingText(d)), d.Seq)
 	}
 
 	// Drift and a baseline error both concern the advertised tool list, so both
@@ -261,7 +261,7 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	for _, kind := range store.ToolDriftKinds {
 		for _, name := range summary.drift.Names(kind) {
 			b.add(sessionID, sarifRuleID(checkDrift), driftLevel,
-				fmt.Sprintf("session %s: tool %q %s", sessionID, name, driftLabel(kind)),
+				fmt.Sprintf("session %s: %s", sessionID, driftFindingText(name, kind)),
 				string(kind)+"/"+name, toolListSeq)
 		}
 	}
@@ -270,14 +270,8 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	// moved spelled out, so the alert says what changed rather than that something did.
 	loosenedLevel := b.level(checkLoosened)
 	for _, name := range summary.drift.LoosenedNames() {
-		var moved []string
-		for _, c := range summary.drift.Shifts[name].Loosened {
-			// A malformed value is quoted from the wire, so it is escaped here the way
-			// every text report escapes it.
-			moved = append(moved, fmt.Sprintf("%s %s → %s", c.Hint, wiretext.OneLine(c.From), wiretext.OneLine(c.To)))
-		}
 		b.add(sessionID, sarifRuleID(checkLoosened), loosenedLevel,
-			fmt.Sprintf("session %s: tool %q annotations loosened since the baseline, %s", sessionID, name, strings.Join(moved, ", ")),
+			fmt.Sprintf("session %s: %s", sessionID, loosenedFindingText(name, summary.drift.Shifts[name])),
 			"loosened/"+name, toolListSeq)
 	}
 
@@ -289,7 +283,7 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	for _, kind := range store.ObservationalSchemaKinds {
 		for _, name := range summary.schema.Names(kind) {
 			b.add(sessionID, sarifRuleID(checkSchema), schemaLevel,
-				fmt.Sprintf("session %s: tool %q schema uses %s", sessionID, name, kind),
+				fmt.Sprintf("session %s: %s", sessionID, schemaFindingText(name, kind)),
 				string(kind)+"/"+name, toolListSeq)
 		}
 	}
@@ -301,7 +295,7 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	for _, kind := range store.ObservationalAnnotationKinds {
 		for _, name := range summary.annotations.Names(kind) {
 			b.add(sessionID, sarifRuleID(checkAnnotations), annotationsLevel,
-				fmt.Sprintf("session %s: tool %q %s", sessionID, name, annotationFindingPhrase(kind)),
+				fmt.Sprintf("session %s: %s", sessionID, annotationFindingText(name, kind)),
 				string(kind)+"/"+name, toolListSeq)
 		}
 	}
@@ -555,6 +549,36 @@ func sarifArtifactURI(path string) string {
 // legitimate "..data" directory.
 func sarifEscapes(rel string) bool {
 	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// duplicateFindingText says what one repeated call amounts to, written so the
+// JSON report and a SARIF result word it the same way.
+func duplicateFindingText(d store.DuplicateCall) string {
+	return fmt.Sprintf("tool %q %s", d.Tool, d.Phrase())
+}
+
+func driftFindingText(tool string, kind store.ToolDriftKind) string {
+	return fmt.Sprintf("tool %q %s", tool, driftLabel(kind))
+}
+
+// loosenedFindingText spells out every hint that moved, so a reader is told what
+// changed rather than that something did.
+func loosenedFindingText(tool string, shift store.AnnotationShift) string {
+	var moved []string
+	for _, c := range shift.Loosened {
+		// A malformed value is quoted from the wire, so it is escaped here the way
+		// every text report escapes it.
+		moved = append(moved, fmt.Sprintf("%s %s → %s", c.Hint, wiretext.OneLine(c.From), wiretext.OneLine(c.To)))
+	}
+	return fmt.Sprintf("tool %q annotations loosened since the baseline, %s", tool, strings.Join(moved, ", "))
+}
+
+func schemaFindingText(tool string, kind store.SchemaFindingKind) string {
+	return fmt.Sprintf("tool %q schema uses %s", tool, kind)
+}
+
+func annotationFindingText(tool string, kind store.AnnotationFindingKind) string {
+	return fmt.Sprintf("tool %q %s", tool, annotationFindingPhrase(kind))
 }
 
 // annotationFindingPhrase is how a result describes one annotation finding,
