@@ -397,7 +397,7 @@ func checkSARIFRules() []sarifRule {
 		ID:               sarifAssertionRuleID,
 		Name:             "AssertionFailure",
 		ShortDescription: sarifMessage{Text: "The session violates an asserted contract"},
-		FullDescription:  sarifMessage{Text: "A --max-duration, --expect-tool or --forbid-tool assertion failed: a completed tool call exceeded the latency budget, a tool that had to be called never was, or a forbidden tool was."},
+		FullDescription:  sarifMessage{Text: "A check assertion failed: a completed tool call exceeded a latency or round-trip budget, the advertised tool list exceeded a context budget, a tool that had to be called never was, or a forbidden tool was."},
 		Help:             sarifMessage{Text: "The result names which assertion failed and what the run actually did. Either the run stopped meeting the contract, or the contract has moved on and the flag on the check step needs updating."},
 	}, sarifRule{
 		ID:               sarifTruncationRuleID,

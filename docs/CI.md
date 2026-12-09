@@ -302,6 +302,52 @@ request, and says so when the store no longer holds every frame or when work
 settled off the request and answer pair a hop is made of, which a task handle
 does.
 
+## Keep the tool list inside a context budget
+
+Every tool a server advertises enters the model's context on each conversation,
+before a single call is made. `check` can hold that cost to a budget, measured on
+the listing the client fetched.
+
+```bash
+mcpsnoop check --max-tool-def-bytes 20000 --max-tools 40 --max-tool-desc-bytes 1024 session.jsonl
+```
+
+```
+assertion failed: the tool list weighs 23812 bytes across 53 tools, over the 20000 byte budget; heaviest: "search" at 2911 bytes, "fetch" at 2204 bytes, "run" at 1998 bytes
+assertion failed: the tool list advertises 53 tools, over the 40 tool budget
+assertion failed: 3 tool descriptions exceed the description budget of 1024 bytes; largest: tool "search" at 2900 bytes
+```
+
+| Flag | Fails when |
+|---|---|
+| `--max-tool-def-bytes <n>` | the advertised tool definitions weigh more than `n` bytes in total |
+| `--max-tools <n>` | the server advertises more than `n` tools |
+| `--max-tool-desc-bytes <n>` | one or more advertised descriptions are longer than `n` bytes |
+
+The figures are the ones
+[the tool summary reports](USING.md#see-what-the-server-costs-you-in-context):
+each definition with insignificant whitespace removed, so two servers stay
+comparable however either formats its `tools/list`. A listing with more than one
+page is judged on every page the capture holds, and one that never finished is
+reported as what was seen so far rather than as the whole. A session that never
+listed its tools advertised nothing, and passes.
+
+These are bytes, not tokens. A token count depends on the model, so mcpsnoop
+measures the figure that is exact and a budget is set in it. `--bytes-per-token`
+adds an estimate beside every byte count in these messages, for the ratio your
+own model implies, and changes nothing that was measured.
+
+```bash
+mcpsnoop check --max-tool-def-bytes 20000 --bytes-per-token 4 session.jsonl
+```
+
+```
+assertion failed: the tool list weighs 23812 bytes (about 5953 tokens) across 53 tools, over the 20000 byte budget (about 5000 tokens); heaviest: "search" at 2911 bytes (about 728 tokens), "fetch" at 2204 bytes (about 551 tokens), "run" at 1998 bytes (about 500 tokens)
+```
+
+All of them are off by default, and a failure reaches the junit, sarif and json
+formats as an assertion, like the latency budgets.
+
 ## Report it where CI already looks
 
 `--format junit` writes one `<testcase>` per signal and session, and its failures

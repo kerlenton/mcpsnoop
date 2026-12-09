@@ -78,7 +78,7 @@ func newCheckCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "check [session-id|log.jsonl|directory|-]...",
 		Short: "Fail when a captured session violates a signal or an assertion",
-		Long:  "Check a captured session against signals (errors, invalid frames, warnings, routing-header mismatches, calls that never got a response, results that arrived after cancellation, tool calls repeated before the first attempt's outcome was known, tool-definition drift, tool annotations loosened since the baseline, deprecated protocol features, dropped frames that leave the capture incomplete, schemas that travel badly across clients, tools that declare their behaviour badly or not at all) and assertions (a tool-call latency budget, a round-trip budget, and tools that must or must not have been called). With no session, the newest session log is checked. Several logs, or a directory of them, are checked together, each session on its own. Use - to read one from stdin.",
+		Long:  "Check a captured session against signals (errors, invalid frames, warnings, routing-header mismatches, calls that never got a response, results that arrived after cancellation, tool calls repeated before the first attempt's outcome was known, tool-definition drift, tool annotations loosened since the baseline, deprecated protocol features, dropped frames that leave the capture incomplete, schemas that travel badly across clients, tools that declare their behaviour badly or not at all) and assertions (a tool-call latency budget, a round-trip budget, a context budget for the advertised tool list, and tools that must or must not have been called). With no session, the newest session log is checked. Several logs, or a directory of them, are checked together, each session on its own. Use - to read one from stdin.",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			signals, err := parseCheckSignals(failOn)
@@ -88,6 +88,10 @@ func newCheckCmd() *cobra.Command {
 			}
 			format, err := parseCheckOutputFormat(formatFlag)
 			if err != nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), "mcpsnoop check:", err)
+				return exitCode(2)
+			}
+			if err := assertions.validate(); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "mcpsnoop check:", err)
 				return exitCode(2)
 			}
@@ -205,6 +209,10 @@ func newCheckCmd() *cobra.Command {
 	cmd.Flags().IntVar(&assertions.maxRoundTrips, "max-round-trips", 0, "fail if any tool call took more than this many requests, which multi round-trip requests make possible, disabled when zero")
 	cmd.Flags().StringArrayVar(&assertions.expectTools, "expect-tool", nil, "fail if this tool was never called, repeatable")
 	cmd.Flags().StringArrayVar(&assertions.forbidTools, "forbid-tool", nil, "fail if this tool was called, repeatable")
+	cmd.Flags().IntVar(&assertions.maxToolDefBytes, "max-tool-def-bytes", 0, "fail if the advertised tool definitions weigh more than this many bytes in total, measured with insignificant whitespace removed, disabled when zero")
+	cmd.Flags().IntVar(&assertions.maxTools, "max-tools", 0, "fail if the server advertises more tools than this, disabled when zero")
+	cmd.Flags().IntVar(&assertions.maxToolDescBytes, "max-tool-desc-bytes", 0, "fail if any advertised tool's description is longer than this many bytes, disabled when zero")
+	cmd.Flags().Float64Var(&assertions.bytesPerToken, "bytes-per-token", 0, "add an estimated token count beside every byte count in a context budget message, assuming this many bytes per token, off when zero")
 	return cmd
 }
 
@@ -223,6 +231,22 @@ type checkAssertions struct {
 	maxRoundTrips     int
 	expectTools       []string
 	forbidTools       []string
+	// The context budgets judge the advertised tool list rather than the calls,
+	// each off by default. maxToolDefBytes is for the whole list and
+	// maxToolDescBytes for any one description. bytesPerToken adds an estimated
+	// token count to a message when set, and changes nothing that is measured.
+	maxToolDefBytes  int
+	maxTools         int
+	maxToolDescBytes int
+	bytesPerToken    float64
+}
+
+// validate rejects a budget that could not be applied as written.
+func (a checkAssertions) validate() error {
+	if a.bytesPerToken < 0 {
+		return errors.New("--bytes-per-token must be a positive number of bytes")
+	}
+	return nil
 }
 
 // eval returns one message per assertion the session violates, empty when all
@@ -230,7 +254,8 @@ type checkAssertions struct {
 // The latency budget only judges calls that got a response, since a call that
 // never did has no real latency and is the pending signal's job.
 func (a checkAssertions) eval(st *store.Store, sessionID string) []string {
-	if a.maxDuration <= 0 && a.maxServerDuration <= 0 && a.maxRoundTrips <= 0 &&
+	if a.maxDuration <= 0 && a.maxServerDuration <= 0 && a.maxRoundTrips <= 0 && a.maxToolDefBytes <= 0 &&
+		a.maxTools <= 0 && a.maxToolDescBytes <= 0 &&
 		len(a.expectTools) == 0 && len(a.forbidTools) == 0 {
 		return nil
 	}
@@ -268,6 +293,9 @@ func (a checkAssertions) eval(st *store.Store, sessionID string) []string {
 	}
 	if a.maxServerDuration > 0 || a.maxRoundTrips > 0 {
 		failures = append(failures, a.evalInteractions(st, sessionID)...)
+	}
+	if a.maxToolDefBytes > 0 || a.maxTools > 0 || a.maxToolDescBytes > 0 {
+		failures = append(failures, a.evalToolCost(st, sessionID)...)
 	}
 	for _, name := range a.expectTools {
 		if !called[name] {
