@@ -16,11 +16,9 @@ const claudeDesktopClient = "claude-desktop"
 // the rewrite. The location is not. VS Code reads .vscode/mcp.json in the
 // workspace as well as an mcp.json in the user profile, and says "When you use
 // multiple profiles, each profile can have its own MCP server configuration";
-// Cursor and Claude Code split the same way. configPath returns one path and
-// takes no arguments, so for those the user has to pass --config until it grows
-// a notion of scope. wrapperPath is not client independent either once a
-// workspace-scoped client is added, since a machine-local absolute path is
-// wrong in a file a team commits.
+// Cursor and Claude Code split the same way, which is what projectPath and
+// --scope are for. Claude Desktop has the one file, so it sets no projectPath,
+// and a user with several profiles in another client still passes --config.
 func init() {
 	registerWrapClient(wrapClient{
 		name:       claudeDesktopClient,

@@ -132,6 +132,38 @@ func ClaudeDesktopConfig() (string, error) {
 	return filepath.Join(dir, "Claude", "claude_desktop_config.json"), nil
 }
 
+// ClaudeCodeConfig returns ~/.claude.json, where Claude Code keeps the MCP
+// servers configured at user scope. Creates nothing, for the same reason as
+// ClaudeDesktopConfig.
+func ClaudeCodeConfig() (string, error) {
+	return homeConfig(".claude.json", "pass --config with the path to .claude.json")
+}
+
+// CursorConfig returns ~/.cursor/mcp.json, the MCP config Cursor reads for
+// every project. Creates nothing.
+func CursorConfig() (string, error) {
+	return homeConfig(filepath.Join(".cursor", "mcp.json"), "pass --config with the path to mcp.json")
+}
+
+// CopilotConfig returns the file GitHub Copilot keeps its user-scoped MCP
+// servers in, $COPILOT_HOME/mcp-config.json or ~/.copilot/mcp-config.json when
+// COPILOT_HOME is unset. Creates nothing.
+func CopilotConfig() (string, error) {
+	if dir := os.Getenv("COPILOT_HOME"); dir != "" {
+		return filepath.Join(dir, "mcp-config.json"), nil
+	}
+	return homeConfig(filepath.Join(".copilot", "mcp-config.json"), "pass --config with the path to mcp-config.json")
+}
+
+// homeConfig is a config at a fixed spot under the user's home directory.
+func homeConfig(name, hint string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve the home directory (%w); %s", err, hint)
+	}
+	return filepath.Join(home, name), nil
+}
+
 // SocketPath is the unix socket the hub listens on and shims connect to.
 func SocketPath() string {
 	return filepath.Join(Base(), "hub.sock")

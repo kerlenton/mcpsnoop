@@ -54,6 +54,12 @@ above, because Claude Desktop launches servers with the desktop session's PATH,
 which usually does not include `~/go/bin`. Editing the file by hand works just as
 well. When you're done, `mcpsnoop unwrap everything` puts it back.
 
+Add the server to Claude Code, Cursor or GitHub Copilot the same way and name
+the client: `mcpsnoop wrap everything --client claude-code`. `--scope project`
+edits the `.mcp.json` a team shares, or `.cursor/mcp.json` for Cursor, and writes
+the bare name `mcpsnoop` there, so every machine that checks the project out has
+to find it on its own PATH.
+
 ## Watch it live
 
 1. Run `mcpsnoop` in one terminal. The TUI opens and waits for MCP traffic.

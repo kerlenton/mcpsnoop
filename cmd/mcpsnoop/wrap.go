@@ -28,8 +28,44 @@ type wrapClient struct {
 	name        string                 // the --client value
 	display     string                 // how the client is named in output
 	serversKey  string                 // the config object holding one entry per server
-	configPath  func() (string, error) // the well-known config location
+	configPath  func() (string, error) // the well-known config location, the user's own
 	restartHint string                 // what the user has to do for the edit to take effect
+	// projectPath locates the config that lives inside a project and is usually
+	// committed, nil for a client that keeps everything on the machine.
+	projectPath func() (string, error)
+}
+
+// wrapScope is which of a client's configs wrap and unwrap edit.
+type wrapScope string
+
+const (
+	// scopeUser is the config only this machine reads, which is every client's
+	// default.
+	scopeUser wrapScope = "user"
+	// scopeProject is the config inside the project, which version control
+	// usually carries to other machines.
+	scopeProject wrapScope = "project"
+)
+
+func lookupWrapScope(value string) (wrapScope, error) {
+	switch wrapScope(value) {
+	case scopeUser, scopeProject:
+		return wrapScope(value), nil
+	}
+	return "", badInput("--scope must be user or project, got %q", value)
+}
+
+// projectFile locates a config that sits in the project, which is the directory
+// mcpsnoop is run from. No client's rule for finding a project root is copied
+// here: they differ, and guessing one would edit a file the client never reads.
+func projectFile(name string) func() (string, error) {
+	return func() (string, error) {
+		dir, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("cannot find the current directory (%w); run mcpsnoop from the project root or pass --config", err)
+		}
+		return filepath.Join(dir, name), nil
+	}
 }
 
 var wrapClients = map[string]wrapClient{}
@@ -113,49 +149,52 @@ func mcpsnoopPath() string {
 }
 
 func newWrapCmd() *cobra.Command {
-	var clientName, configPath string
+	var clientName, configPath, scope string
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "wrap <server>",
 		Short: "Route one of a client's MCP servers through mcpsnoop",
 		Long: "Edit an MCP client's config so the named server starts through mcpsnoop, which is the one manual step between installing mcpsnoop and seeing traffic.\n\n" +
+			"--client names the client, claude-desktop by default, and --scope which of its configs to edit: user, the one only this machine reads, or project, the one inside the project that version control usually carries. A project scope is where the entry names mcpsnoop by itself, so every machine resolves it through its own PATH, and it takes no backup, since the diff is in version control. Run it from the project root.\n\n" +
 			"Only that server's entry is rewritten, and its keys come back in alphabetical order. Every other byte of the file is left exactly as it was. The first wrap copies the config to <config>" + backupSuffix + " and a later wrap of a second server keeps that copy, so it always holds the config as it was before mcpsnoop touched anything. mcpsnoop unwrap puts the entry back. Running it twice is a no-op, and --dry-run shows the change without writing anything.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := runWrap(cmd, clientName, configPath, args[0], dryRun); err != nil {
+			if err := runWrap(cmd, clientName, scope, configPath, args[0], dryRun); err != nil {
 				return reportFault(cmd, "wrap", err)
 			}
 			return nil
 		},
 	}
-	addWrapFlags(cmd, &clientName, &configPath, &dryRun)
+	addWrapFlags(cmd, &clientName, &scope, &configPath, &dryRun)
 	return cmd
 }
 
 func newUnwrapCmd() *cobra.Command {
-	var clientName, configPath string
+	var clientName, configPath, scope string
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "unwrap <server>",
 		Short: "Take mcpsnoop back out of a client's MCP server entry",
 		Long: "Undo mcpsnoop wrap for one server, so the client launches it directly again.\n\n" +
+			"--client and --scope find the same config the wrap did.\n\n" +
 			"When the rest of the config is still as wrap left it, the file is restored byte for byte from <config>" + backupSuffix + ". When it has changed since, only the named server's entry is rewritten so those changes survive. The backup is removed once no server in the config runs through mcpsnoop any more, and kept otherwise, since it holds a copy of everything in the config including any secrets in env blocks. Running it on a server that is not wrapped is a no-op, and --dry-run writes nothing.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := runUnwrap(cmd, clientName, configPath, args[0], dryRun); err != nil {
+			if err := runUnwrap(cmd, clientName, scope, configPath, args[0], dryRun); err != nil {
 				return reportFault(cmd, "unwrap", err)
 			}
 			return nil
 		},
 	}
-	addWrapFlags(cmd, &clientName, &configPath, &dryRun)
+	addWrapFlags(cmd, &clientName, &scope, &configPath, &dryRun)
 	return cmd
 }
 
-func addWrapFlags(cmd *cobra.Command, clientName, configPath *string, dryRun *bool) {
+func addWrapFlags(cmd *cobra.Command, clientName, scope, configPath *string, dryRun *bool) {
 	flags := cmd.Flags()
 	flags.SortFlags = false
 	flags.StringVar(clientName, "client", claudeDesktopClient, "MCP client whose config to edit")
+	flags.StringVar(scope, "scope", string(scopeUser), "which config to edit: user for the one only this machine reads, project for the one inside the project")
 	flags.StringVar(configPath, "config", "", "path to the client config, defaults to its well-known location")
 	flags.BoolVar(dryRun, "dry-run", false, "show the change without writing anything")
 }
@@ -164,6 +203,7 @@ func addWrapFlags(cmd *cobra.Command, clientName, configPath *string, dryRun *bo
 // back.
 type wrapTarget struct {
 	client wrapClient
+	scope  wrapScope
 	path   string
 	config []byte      // the config file, verbatim
 	mode   fs.FileMode // its current permissions, preserved across the rewrite
@@ -173,11 +213,34 @@ type wrapTarget struct {
 
 func (t wrapTarget) backupPath() string { return t.path + backupSuffix }
 
+// keepsBackup reports whether wrap copies this config before touching it. A
+// project config sits where version control can carry the copy to everyone with
+// access to the repository, secrets in env blocks included, so it gets none and
+// the diff stands in for one.
+func (t wrapTarget) keepsBackup() bool { return t.scope != scopeProject }
+
+// wrapperCommand is what wrap writes as the server's command. A user config is
+// read on this machine only, so the absolute path of this binary is right: it
+// holds wherever the client's own PATH does not reach. A project config is read
+// on every machine that checks it out, and an absolute path in it points at a
+// file that exists on one of them, so the entry names mcpsnoop and each machine
+// resolves it through its own PATH.
+func (t wrapTarget) wrapperCommand() string {
+	if t.scope == scopeProject {
+		return "mcpsnoop"
+	}
+	return wrapperPath()
+}
+
 // resolveTarget locates one server's entry in a client config. Both commands
 // start here, so a missing config, a malformed one, and an unknown server report
 // identically whichever way you came in.
-func resolveTarget(clientName, configPath, server string, configGiven bool) (wrapTarget, error) {
+func resolveTarget(clientName, scopeName, configPath, server string, configGiven bool) (wrapTarget, error) {
 	client, err := lookupWrapClient(clientName)
+	if err != nil {
+		return wrapTarget{}, err
+	}
+	scope, err := lookupWrapScope(scopeName)
 	if err != nil {
 		return wrapTarget{}, err
 	}
@@ -191,7 +254,14 @@ func resolveTarget(clientName, configPath, server string, configGiven bool) (wra
 		if configGiven {
 			return wrapTarget{}, badInput("--config was given an empty path; omit it to use the well-known location")
 		}
-		if path, err = client.configPath(); err != nil {
+		if scope == scopeProject {
+			if client.projectPath == nil {
+				return wrapTarget{}, badInput("%s has no project scope; its config stays on this machine, so leave --scope out", client.display)
+			}
+			if path, err = client.projectPath(); err != nil {
+				return wrapTarget{}, badState("%w", err)
+			}
+		} else if path, err = client.configPath(); err != nil {
 			return wrapTarget{}, badState("%w", err)
 		}
 	}
@@ -220,11 +290,11 @@ func resolveTarget(clientName, configPath, server string, configGiven bool) (wra
 	if err != nil {
 		return wrapTarget{}, err
 	}
-	return wrapTarget{client: client, path: path, config: config, mode: mode, member: member, entry: entry}, nil
+	return wrapTarget{client: client, scope: scope, path: path, config: config, mode: mode, member: member, entry: entry}, nil
 }
 
-func runWrap(cmd *cobra.Command, clientName, configPath, server string, dryRun bool) error {
-	t, err := resolveTarget(clientName, configPath, server, cmd.Flags().Changed("config"))
+func runWrap(cmd *cobra.Command, clientName, scopeName, configPath, server string, dryRun bool) error {
+	t, err := resolveTarget(clientName, scopeName, configPath, server, cmd.Flags().Changed("config"))
 	if err != nil {
 		return err
 	}
@@ -239,7 +309,7 @@ func runWrap(cmd *cobra.Command, clientName, configPath, server string, dryRun b
 		// an mcpsnoop that has since moved or been deleted. Saying nothing there
 		// leaves the user running the one command that would fix it and being told
 		// there is nothing to fix.
-		if current := wrapperPath(); t.entry.command != current {
+		if current := t.wrapperCommand(); t.entry.command != current {
 			fmt.Fprintf(out, "  it runs %s, not this binary at %s\n", t.entry.command, current)
 			fmt.Fprintf(out, "  run mcpsnoop unwrap %q and wrap it again to point it here\n", server)
 		}
@@ -251,7 +321,7 @@ func runWrap(cmd *cobra.Command, clientName, configPath, server string, dryRun b
 
 	// The wrapped entry keeps every other key the user wrote, and everything the
 	// server used to be launched with moves behind mcpsnoop's own "--".
-	command := wrapperPath()
+	command := t.wrapperCommand()
 	args := append([]string{"--", t.entry.command}, t.entry.args...)
 	members := maps.Clone(t.entry.members)
 	if err := setMember(members, "command", command); err != nil {
@@ -269,15 +339,20 @@ func runWrap(cmd *cobra.Command, clientName, configPath, server string, dryRun b
 	if dryRun {
 		fmt.Fprintln(out, "dry run, nothing was written")
 		printChange(out, t.path, before, after)
+		if !t.keepsBackup() {
+			printBackupNote(out, t)
+		}
 		return nil
 	}
 
 	// The backup is written and closed before the config is touched, so a backup
 	// that cannot be written aborts with the config still untouched. An existing
 	// one is kept, since it is the earlier and therefore less-edited snapshot.
-	if _, err := os.Stat(t.backupPath()); errors.Is(err, fs.ErrNotExist) {
-		if err := writeFileAtomic(t.backupPath(), t.config, 0o600); err != nil {
-			return badState("cannot write the backup %s: %w", t.backupPath(), err)
+	if t.keepsBackup() {
+		if _, err := os.Stat(t.backupPath()); errors.Is(err, fs.ErrNotExist) {
+			if err := writeFileAtomic(t.backupPath(), t.config, 0o600); err != nil {
+				return badState("cannot write the backup %s: %w", t.backupPath(), err)
+			}
 		}
 	}
 	if err := t.writeConfig(rewritten); err != nil {
@@ -286,13 +361,24 @@ func runWrap(cmd *cobra.Command, clientName, configPath, server string, dryRun b
 
 	fmt.Fprintf(out, "wrapped %q in %s\n", server, t.client.display)
 	printChange(out, t.path, before, after)
-	fmt.Fprintf(out, "  backup:  %s\n", t.backupPath())
+	printBackupNote(out, t)
 	fmt.Fprintf(out, "%s, then run mcpsnoop to watch the traffic\n", t.client.restartHint)
 	return nil
 }
 
-func runUnwrap(cmd *cobra.Command, clientName, configPath, server string, dryRun bool) error {
-	t, err := resolveTarget(clientName, configPath, server, cmd.Flags().Changed("config"))
+// printBackupNote says where the pre-wrap copy is, or that none was taken. A
+// user who is not told a backup exists has no reason to go looking for it, and
+// one who is not told it was skipped would look for it and not find it.
+func printBackupNote(out io.Writer, t wrapTarget) {
+	if !t.keepsBackup() {
+		fmt.Fprintln(out, "  backup:  none, since a project config is usually in version control and the diff shows the change")
+		return
+	}
+	fmt.Fprintf(out, "  backup:  %s\n", t.backupPath())
+}
+
+func runUnwrap(cmd *cobra.Command, clientName, scopeName, configPath, server string, dryRun bool) error {
+	t, err := resolveTarget(clientName, scopeName, configPath, server, cmd.Flags().Changed("config"))
 	if err != nil {
 		return err
 	}
