@@ -43,7 +43,7 @@ client is not touched, and the spans describe what actually crossed the wire.
 | `gen_ai.operation.name` | `execute_tool`, on the span that stands for a tool execution and nothing else |
 | `gen_ai.prompt.name` | on `prompts/get` |
 | `jsonrpc.request.id` | when the request carried a non-null id |
-| `rpc.response.status_code` | when the response carried a JSON-RPC error code |
+| `rpc.status_code` | when the response carried a JSON-RPC error code |
 | `error.type` | on the span that failed, the error code, or `tool_error` for a result with `isError` |
 | `network.transport` | `pipe` on stdio, `tcp` on HTTP |
 | `server.address`, `server.port` | on an HTTP capture |
@@ -52,6 +52,11 @@ Span names follow the convention's `{method} {target}`, so `tools/call search`
 rather than every tool collapsing into one `tools/call`. The resource URI stays
 out of the name on purpose, because a URI per span is the high-cardinality case
 the convention tells instrumentation to avoid.
+
+A JSON-RPC error code travels as `rpc.status_code`, the name the conventions
+settled on in their v0.1.0 release. Releases of mcpsnoop before this one wrote it
+as `rpc.response.status_code`, so a dashboard keyed on the old name needs the new
+one.
 
 There is no `mcp.session.id`. It identifies a connection-scoped MCP session, and
 2026-07-28 removed that concept, so a current capture has nothing to put there.

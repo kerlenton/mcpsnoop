@@ -289,7 +289,7 @@ func TestSemconvProtocolVersion(t *testing.T) {
 }
 
 // TestSemconvStatusCodeIsAStringInTheWirePayload is the type check that only the
-// serialized form can make. rpc.response.status_code is a string across every RPC
+// serialized form can make. rpc.status_code is a string across every RPC
 // system, and a JSON number there is the mistake that passes in Go and is
 // rejected at the collector.
 func TestSemconvStatusCodeIsAStringInTheWirePayload(t *testing.T) {
@@ -335,15 +335,15 @@ func TestSemconvStatusCodeIsAStringInTheWirePayload(t *testing.T) {
 	for _, a := range span.Attributes {
 		raw[a.Key] = a.Value
 	}
-	code, ok := raw["rpc.response.status_code"]
+	code, ok := raw["rpc.status_code"]
 	if !ok {
-		t.Fatal("a response carrying an error code must set rpc.response.status_code")
+		t.Fatal("a response carrying an error code must set rpc.status_code")
 	}
 	if _, isString := code["stringValue"]; !isString {
-		t.Fatalf("rpc.response.status_code must be a stringValue, got %v", code)
+		t.Fatalf("rpc.status_code must be a stringValue, got %v", code)
 	}
 	if string(code["stringValue"]) != `"-32602"` {
-		t.Fatalf("rpc.response.status_code = %s, want \"-32602\"", code["stringValue"])
+		t.Fatalf("rpc.status_code = %s, want \"-32602\"", code["stringValue"])
 	}
 	if _, isString := raw["jsonrpc.request.id"]["stringValue"]; !isString {
 		t.Fatal("jsonrpc.request.id must be a stringValue")

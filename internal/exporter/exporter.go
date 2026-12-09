@@ -1040,7 +1040,8 @@ func WriteOTLP(w io.Writer, data SessionExport) error {
 // an off-the-shelf MCP dashboard instead of needing one built for this tool.
 //
 // Verified against the model in open-telemetry/semantic-conventions-genai,
-// model/mcp/{registry,common,spans}.yaml, at Development stability. mcp.method.name
+// model/mcp/{registry,common,spans}.yaml, at Development stability, as released
+// in v0.1.0. mcp.method.name
 // is the only required attribute; the rest are conditional on data the capture
 // may not hold, and each condition below is the one the model states.
 //
@@ -1091,11 +1092,10 @@ func mcpAttrs(call CallExport, data SessionExport, o mcpAttrOptions) []otlpAttri
 	}
 	if o.outcome {
 		if call.Error != nil {
-			// rpc.response.status_code is a string across every RPC system, so the
-			// JSON-RPC code goes in as decimal text. A bare number here is the
-			// mistake that makes a payload look right and get rejected at the
-			// collector.
-			attrs = append(attrs, otlpString("rpc.response.status_code", strconv.Itoa(call.Error.Code)))
+			// rpc.status_code is a string across every RPC system, so the JSON-RPC
+			// code goes in as decimal text. A bare number here is the mistake that
+			// makes a payload look right and get rejected at the collector.
+			attrs = append(attrs, otlpString("rpc.status_code", strconv.Itoa(call.Error.Code)))
 		}
 		if t := mcpErrorType(call); t != "" {
 			attrs = append(attrs, otlpString("error.type", t))
