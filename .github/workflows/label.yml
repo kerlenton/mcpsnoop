@@ -3,13 +3,24 @@ name: label
 # Labels each PR from the Conventional Commit prefix in its title, so the
 # release notes (see .github/release.yml) group it into the right section.
 on:
-  # pull_request_target (not pull_request) so labeling also works on PRs from
-  # forks. A fork PR runs pull_request with a read-only token, which can't add
-  # labels. This is safe here because the job only reads the PR title from the
-  # event payload and never checks out or runs the PR's code.
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
 
+# Two triggers, because no one token reaches every PR. On pull_request the label
+# lands at once, but for a PR from a fork, or from Dependabot, GitHub hands the
+# job a read-only token and the write is refused. The sweep is what labels those.
+# It runs on the default branch with a token that can write, goes over every open
+# PR, and repeats hourly, so a fork's PR is labelled within the hour. The release
+# notes are cut from merged PRs, so nothing depends on the label landing sooner.
+#
+# This used to run on pull_request_target, which labels a fork's PR at once.
+# GitHub blocks that event on public repositories by default since December
+# 2026, and it is the one event that runs with the base repository's secrets
+# while answering to somebody without write access. Nothing here needs it: the
+# job reads a title and sets a label, and never checks out or runs the PR's code.
 permissions:
   contents: read
   issues: write
@@ -22,8 +33,6 @@ jobs:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const title = context.payload.pull_request.title || "";
-            const m = title.match(/^(\w+)(\([^)]*\))?!?:/);
             const map = {
               feat: "feature", fix: "fix", perf: "performance",
               docs: "documentation", refactor: "refactor",
@@ -36,26 +45,45 @@ jobs:
               documentation: "0075CA", refactor: "FBCA04",
               ci: "BFD4F2", maintenance: "CFD3D7",
             };
-            const repo = context.repo;
-            const num = context.payload.pull_request.number;
-            const want = m ? map[m[1].toLowerCase()] : undefined;
             const managed = new Set(Object.values(map));
+            const repo = context.repo;
 
-            // Drop any managed label that no longer matches (e.g. title edited).
-            for (const l of context.payload.pull_request.labels) {
-              if (managed.has(l.name) && l.name !== want) {
-                await github.rest.issues.removeLabel(
-                  { ...repo, issue_number: num, name: l.name }).catch(() => {});
+            const wanted = (title) => {
+              const m = (title || "").match(/^(\w+)(\([^)]*\))?!?:/);
+              return m ? map[m[1].toLowerCase()] : undefined;
+            };
+
+            // Set one PR's label to the one its title asks for. A managed label
+            // that no longer matches is dropped once the new one is on, which is
+            // what a title edit leaves behind. A 403 is the read-only token of a
+            // fork's PR or a Dependabot PR, and is reported and left to the sweep
+            // rather than failing the job.
+            const label = async (pull) => {
+              const num = pull.number;
+              const want = wanted(pull.title);
+              const names = pull.labels.map((l) => l.name);
+              const stale = names.filter((name) => managed.has(name) && name !== want);
+              if (stale.length === 0 && (!want || names.includes(want))) return;
+              try {
+                if (want) {
+                  const known = await github.rest.issues.getLabel({ ...repo, name: want }).catch(() => null);
+                  if (!known) {
+                    await github.rest.issues.createLabel({ ...repo, name: want, color: colors[want] || "EDEDED" });
+                  }
+                  await github.rest.issues.addLabels({ ...repo, issue_number: num, labels: [want] });
+                }
+                for (const name of stale) {
+                  await github.rest.issues.removeLabel({ ...repo, issue_number: num, name }).catch(() => {});
+                }
+              } catch (error) {
+                if (error.status !== 403) throw error;
+                core.notice(`#${num}: this token is read-only, so the hourly sweep will label it`);
               }
-            }
-            if (!want) return;
+            };
 
-            // Create the label on first use, then apply it.
-            try {
-              await github.rest.issues.getLabel({ ...repo, name: want });
-            } catch {
-              await github.rest.issues.createLabel(
-                { ...repo, name: want, color: colors[want] || "EDEDED" });
+            if (context.eventName === "pull_request") {
+              await label(context.payload.pull_request);
+              return;
             }
-            await github.rest.issues.addLabels(
-              { ...repo, issue_number: num, labels: [want] });
+            const open = await github.paginate(github.rest.pulls.list, { ...repo, state: "open", per_page: 100 });
+            for (const pull of open) await label(pull);
