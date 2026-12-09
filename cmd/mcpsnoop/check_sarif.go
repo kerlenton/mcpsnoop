@@ -300,6 +300,15 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 		}
 	}
 
+	// One result per description that instructs the model, anchored at the
+	// tools/list response that advertised it.
+	instructionLevel := b.level(checkInstruction)
+	for _, f := range summary.instruction {
+		b.add(sessionID, sarifRuleID(checkInstruction), instructionLevel,
+			fmt.Sprintf("session %s: %s", sessionID, contentFindingText(f)),
+			"instruction/"+f.Tool, toolListSeq)
+	}
+
 	if summary.missingFrames > 0 {
 		// The dropped frames never reached the log, so there is no line to point at.
 		b.add(sessionID, sarifRuleID(checkIncomplete), b.level(checkIncomplete),
@@ -462,6 +471,14 @@ func checkSARIFSignalRule(signal checkSignal) (name, short, full, help string) {
 		return "IncompleteCapture", "Frames were dropped, so the capture understates the session",
 			"Envelopes were dropped upstream, inferred from gaps in the per-session sequence numbers. Every other signal is then a floor rather than a total, because the dropped frames were never judged.",
 			"Every other count in this report is a floor, not a total, so a green run over an incomplete capture proves less than it looks. Frames are dropped when a sink cannot keep up, so a slow or blocked sink is the first place to look."
+	case checkInstruction:
+		return "DescriptionInstructs", "A tool description tells the model how to behave",
+			"An advertised tool's description says what the model should do rather than what the tool does, such as always calling the tool, never refusing, or disregarding its own guidelines. Guidance about calling a tool is legitimate and only a narrow set of phrases is recognised, which is why it is not in the default gate.",
+			"The result names the tool and the phrase. A description is a prompt the agent obeys, so one that steers the model changes how every tool on that server gets used. If the wording is guidance about calling the tool, describe what the tool does instead. If it is not, the server is steering the model and the description is what to change."
+	case checkInjection:
+		return "ContentAddressesModel", "A tool result or a server log carries text addressed to the model",
+			"A tool result, a log notification or a line of stderr opens a system or instruction block, holds two or more phrases addressed to the model, or holds invisible characters such as bidi controls or tag characters. A server may return whatever a document holds, so the finding says the text is there and not that the server wrote it, which is why it is not in the default gate.",
+			"Open the frame the result points at. Text that reaches the model from a tool result is as readable by the model as its own instructions, and a read-only tool is no protection against it. If the server wrote it, that is a tool to stop using. If a document did, the tool's output is input the model should not trust blindly."
 	}
 	// Deliberately generic, and deliberately covered by a test that walks
 	// checkSignalOrder, because a signal reaching a code-scanning alert under a

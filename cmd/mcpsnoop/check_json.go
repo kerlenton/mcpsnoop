@@ -149,6 +149,9 @@ func checkJSONFindings(st *store.Store, summary checkSummary) []checkJSONFinding
 			add(checkJSONFinding{Signal: string(checkAnnotations), Tool: name, Kind: string(kind), Text: annotationFindingText(name, kind)})
 		}
 	}
+	for _, f := range summary.instruction {
+		add(checkJSONFinding{Signal: string(checkInstruction), Tool: f.Tool, Kind: string(f.Kind), Text: contentFindingText(f)})
+	}
 	if summary.missingFrames > 0 {
 		add(checkJSONFinding{
 			Signal: string(checkIncomplete),
