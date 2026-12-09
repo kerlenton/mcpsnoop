@@ -62,6 +62,20 @@ The payload argument and result attributes the convention marks opt-in are not
 emitted. They carry the bytes themselves, which an export is not the place for by
 default, and redaction is the flag that decides what leaves the machine.
 
+Every span also carries attributes of mcpsnoop's own, for what the convention has
+no field. A dashboard keyed on them is a dashboard keyed on mcpsnoop, not on the
+convention.
+
+| Attribute | When |
+|---|---|
+| `rpc.system`, `rpc.method` | always, the generic RPC names, kept for dashboards already keyed on them |
+| `mcpsnoop.call.id`, `mcpsnoop.call.status`, `mcpsnoop.call.state` | always |
+| `mcpsnoop.call.is_tool`, `mcpsnoop.call.is_error`, `mcpsnoop.call.tool_error` | always |
+| `mcpsnoop.call.direction` | always, which peer opened the exchange |
+| `mcpsnoop.call.tool_name` | when the call names a tool |
+| `mcpsnoop.call.duration_ms` | when a duration was measured |
+| `mcpsnoop.call.cancelled_at`, `mcpsnoop.call.cancel_reason`, `mcpsnoop.call.late_result` | on a call the client cancelled, the last one only when its answer arrived anyway |
+
 ## Operations that took more than one request
 
 Under multi round-trip requests a server answers a tool call with
@@ -99,6 +113,7 @@ the parent carry the outcome, since the earlier hops were answered with
 | `mcpsnoop.call.id` | every hop | the id the operation opened with, which groups the hops |
 | `mcpsnoop.hop.index` | every hop | its place in the operation, from zero |
 | `mcpsnoop.hop.asked` | a hop that asked for input | what the answer asked the client for, as an array |
+| `mcpsnoop.hop.asked_unknown` | a hop whose answer is no longer readable | set to true, since a live store can release that frame's body |
 | `mcpsnoop.hop.client_turnaround_ms` | every hop after the first | the wait before it |
 
 `prompts/get` and `resources/read` can take more than one request too. The
