@@ -475,6 +475,10 @@ func checkSARIFSignalRule(signal checkSignal) (name, short, full, help string) {
 		return "DescriptionInstructs", "A tool description tells the model how to behave",
 			"An advertised tool's description says what the model should do rather than what the tool does, such as always calling the tool, never refusing, or disregarding its own guidelines. Guidance about calling a tool is legitimate and only a narrow set of phrases is recognised, which is why it is not in the default gate.",
 			"The result names the tool and the phrase. A description is a prompt the agent obeys, so one that steers the model changes how every tool on that server gets used. If the wording is guidance about calling the tool, describe what the tool does instead. If it is not, the server is steering the model and the description is what to change."
+	case checkDeadline:
+		return "CallPastClientLimit", "A call ran past a wait its client applies",
+			"An answered call took longer than its client waits by default: a server that took more than 30 seconds to start for Claude Code, or any request to an HTTP server that took more than 60 seconds. Every wait is a default the user can change, and only a client whose documented limits are known gets a verdict.",
+			"The result names the call, how long it took and how long the client gives it. Start a stdio server from the installed program rather than a package runner, or make the server answer sooner. A user can raise the wait, but one who has to is a user the server lost first."
 	case checkInjection:
 		return "ContentAddressesModel", "A tool result or a server log carries text addressed to the model",
 			"A tool result, a log notification or a line of stderr opens a system or instruction block, holds two or more phrases addressed to the model, or holds invisible characters such as bidi controls or tag characters. A server may return whatever a document holds, so the finding says the text is there and not that the server wrote it, which is why it is not in the default gate.",

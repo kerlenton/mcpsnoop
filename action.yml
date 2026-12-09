@@ -60,7 +60,7 @@ inputs:
     description: |
       Comma-separated signals to fail on, any of error, invalid, warn, mismatch,
       pending, late-result, duplicate, drift, loosened, deprecated, incomplete,
-      schema, annotations, instruction, injection. Defaults to the CLI's own
+      schema, annotations, instruction, injection, deadline. Defaults to the CLI's own
       default, error,invalid,warn.
     default: ""
   args:

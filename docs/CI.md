@@ -12,10 +12,11 @@ attempt ran, tool-definition drift, tool annotations that loosened after
 approval, use of deprecated protocol features, dropped frames that leave the
 capture incomplete, schemas that travel badly across clients, tools that
 declare their behaviour badly or not at all, tool descriptions that instruct the
-model, or text in a tool result or a server log that addresses the model.
+model, text in a tool result or a server log that addresses the model, or calls
+that ran past the wait their client applies.
 
 ```bash
-mcpsnoop check [--format text|junit|sarif|json] [--fail-on error,invalid,warn,mismatch,pending,late-result,duplicate,drift,loosened,deprecated,incomplete,schema,annotations,instruction,injection] [session-id|log.jsonl|directory|-]...
+mcpsnoop check [--format text|junit|sarif|json] [--fail-on error,invalid,warn,mismatch,pending,late-result,duplicate,drift,loosened,deprecated,incomplete,schema,annotations,instruction,injection,deadline] [session-id|log.jsonl|directory|-]...
 ```
 
 `error`, `invalid` and `warn` fail the check on their own. The rest are opt-in.
@@ -42,12 +43,13 @@ directory is skipped, since it is a trace file nobody connected to.
 | `annotations` | a tool that declares no behaviour hint, leaves one of the three main hints to its default, or claims to be read-only and destructive at once |
 | `instruction` | a tool description that tells the model how to behave, such as always calling the tool or never refusing |
 | `injection` | a tool result, a log notification or a line of stderr carrying text addressed to the model, or characters that print as nothing |
+| `deadline` | an answered call that took longer than its client waits by default, such as a server slower to start than Claude Code allows |
 
 Every signal is counted whether or not it is gating, so a run says what it found
 before you decide what should fail on it.
 
 ```
-session build-agent: errors=1 invalid=0 warnings=0 mismatches=0 pending=0 late_results=0 deprecated=0 missing_frames=0 schema_findings=1 annotation_findings=0 duplicates=0 instruction_findings=0 injection_findings=0
+session build-agent: errors=1 invalid=0 warnings=0 mismatches=0 pending=0 late_results=0 deprecated=0 missing_frames=0 schema_findings=1 annotation_findings=0 duplicates=0 instruction_findings=0 injection_findings=0 deadline_findings=0
 schema findings:
   oneOf: search
 errors:
@@ -983,6 +985,44 @@ cannot say who wrote the text. A server that returns a web page returns whatever
 the page holds, so `injection` is opt-in: a finding is a reason to open the
 frame, not a verdict on the server. With `--format sarif` each one is an alert
 that opens at its line.
+
+### Catch a call the client stopped waiting for
+
+A server can answer every request correctly and still be unusable, because the
+client stopped waiting before the answer came. Those waits belong to the client,
+they differ between clients, and a capture shows how long a call took without
+saying whether anybody was still waiting for it.
+
+`deadline` compares each answered call against the waits its own client applies
+by default, read off the `clientInfo` the client sent. Only a call that was
+answered is judged, since one the client cancelled says how long the client
+waited and not how long the server needed.
+
+| Client | Waits | For | Where it is documented |
+|---|---|---|---|
+| Claude Code | 30s | a server to start, so `initialize` or `server/discover` | `MCP_TIMEOUT` in the [environment variables reference](https://code.claude.com/docs/en/env-vars), default 30000 ms |
+| Claude Code | 60s | each request to a server reached over HTTP, up to its first response byte. A stdio server has no per-request timer | [time limits on MCP tool calls](https://code.claude.com/docs/en/mcp#time-limits-on-mcp-tool-calls) |
+
+Checked on 9 December 2026. Each is a default the user can raise, so a finding
+says what the client does out of the box. A tool call as a whole is not judged,
+because Claude Code's default limit for one is about 28 hours.
+
+```bash
+mcpsnoop check --fail-on deadline session.jsonl
+```
+
+```
+calls past a client's limit:
+  frame 2, initialize (id 1) took 31s; Claude Code gives a server 30s to start by default
+  frame 9, tools/call search (id 4) took 1m1s; Claude Code gives each request to an HTTP server 60s by default
+```
+
+A client missing from the table gets no verdict. To add one, add its limits with
+a source to `clientLimits` in `cmd/mcpsnoop/check_deadline.go` and a row here.
+
+It is at its most useful on a replay. The client whose session was recorded did
+wait, and the question is whether the build under test has grown slower than it
+would tolerate.
 
 ### Catch a tool list no client can read
 

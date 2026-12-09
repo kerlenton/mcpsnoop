@@ -175,6 +175,8 @@ func checkSignalFailureReason(sessionID string, signal checkSignal, count int) s
 		singular, plural = "description that instructs the model", "descriptions that instruct the model"
 	case checkInjection:
 		singular, plural = "frame carrying text addressed to the model", "frames carrying text addressed to the model"
+	case checkDeadline:
+		singular, plural = "call past a client's limit", "calls past a client's limit"
 	default:
 		singular, plural = "signal", "signals"
 	}
