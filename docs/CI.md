@@ -827,6 +827,18 @@ Like `drift`, `deprecated` is opt-in. A default run reports the count and stays
 green, so a session using a still-legal deprecated feature never turns CI red on
 its own.
 
+### A session that fell back to the handshake
+
+On stdio the specification tells a client that speaks both eras to send
+`server/discover` first and to fall back to `initialize` when the server refuses
+it. The probe carries 2026-07-28, and an initialize the server accepts settles the
+connection on an older revision. mcpsnoop judges what follows by that revision: a
+server-initiated `roots/list` is then legal and draws the `deprecated` note alone,
+whereas on a connection that stayed on 2026-07-28 it would be a warning, since
+that revision replaced server-initiated requests with multi round-trip requests. A
+refused probe with no handshake after it changes nothing, because nothing has
+settled the connection on an older revision.
+
 ### Flag schema constructs clients handle badly
 
 A server can be perfectly valid and still be hard for an agent to use. Clients
