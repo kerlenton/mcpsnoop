@@ -12,11 +12,12 @@ attempt ran, tool-definition drift, tool annotations that loosened after
 approval, use of deprecated protocol features, dropped frames that leave the
 capture incomplete, schemas that travel badly across clients, tools that
 declare their behaviour badly or not at all, tool descriptions that instruct the
-model, text in a tool result or a server log that addresses the model, or calls
-that ran past the wait their client applies.
+model, text in a tool result or a server log that addresses the model, calls
+that ran past the wait their client applies, or a server that does not list the
+current protocol revision.
 
 ```bash
-mcpsnoop check [--format text|junit|sarif|json] [--fail-on error,invalid,warn,mismatch,pending,late-result,duplicate,drift,loosened,deprecated,incomplete,schema,annotations,instruction,injection,deadline] [session-id|log.jsonl|directory|-]...
+mcpsnoop check [--format text|junit|sarif|json] [--fail-on error,invalid,warn,mismatch,pending,late-result,duplicate,drift,loosened,deprecated,incomplete,schema,annotations,instruction,injection,deadline,revision] [session-id|log.jsonl|directory|-]...
 ```
 
 `error`, `invalid` and `warn` fail the check on their own. The rest are opt-in.
@@ -44,12 +45,13 @@ directory is skipped, since it is a trace file nobody connected to.
 | `instruction` | a tool description that tells the model how to behave, such as always calling the tool or never refusing |
 | `injection` | a tool result, a log notification or a line of stderr carrying text addressed to the model, or characters that print as nothing |
 | `deadline` | an answered call that took longer than its client waits by default, such as a server slower to start than Claude Code allows |
+| `revision` | a server that answered `server/discover` without listing 2026-07-28: method not found, request refused, or only older revisions named |
 
 Every signal is counted whether or not it is gating, so a run says what it found
 before you decide what should fail on it.
 
 ```
-session build-agent: errors=1 invalid=0 warnings=0 mismatches=0 pending=0 late_results=0 deprecated=0 missing_frames=0 schema_findings=1 annotation_findings=0 duplicates=0 instruction_findings=0 injection_findings=0 deadline_findings=0
+session build-agent: errors=1 invalid=0 warnings=0 mismatches=0 pending=0 late_results=0 deprecated=0 missing_frames=0 schema_findings=1 annotation_findings=0 duplicates=0 instruction_findings=0 injection_findings=0 deadline_findings=0 revision_findings=0
 schema findings:
   oneOf: search
 errors:
@@ -428,8 +430,12 @@ runs over one log produce the same bytes.
 }
 ```
 
-`counts` holds one entry per signal, two of them shown here. A finding about an
-advertised tool also carries `tool` and `kind`, and one read from a named file
+`counts` holds one entry per signal, two of them shown here, each the number of
+findings the signal counted. For `drift` and `loosened` that is the number of
+tool definitions that changed, so a run that recorded its first baseline has 0
+for both and says so under `baseline`. Such a run still lists either signal under
+`failed` when it was selected, the way the text report fails it. A finding about
+an advertised tool also carries `tool` and `kind`, and one read from a named file
 names it under `file`. The shape is written down in
 [check-report.schema.json](check-report.schema.json), and a test holds the report
 to it. Fields are only ever added, so a reader ignores the ones it does not know,
@@ -823,6 +829,18 @@ Like `drift`, `deprecated` is opt-in. A default run reports the count and stays
 green, so a session using a still-legal deprecated feature never turns CI red on
 its own.
 
+### A session that fell back to the handshake
+
+On stdio the specification tells a client that speaks both eras to send
+`server/discover` first and to fall back to `initialize` when the server refuses
+it. The probe carries 2026-07-28, and an initialize the server accepts settles the
+connection on an older revision. mcpsnoop judges what follows by that revision: a
+server-initiated `roots/list` is then legal and draws the `deprecated` note alone,
+whereas on a connection that stayed on 2026-07-28 it would be a warning, since
+that revision replaced server-initiated requests with multi round-trip requests. A
+refused probe with no handshake after it changes nothing, because nothing has
+settled the connection on an older revision.
+
 ### Flag schema constructs clients handle badly
 
 A server can be perfectly valid and still be hard for an agent to use. Clients
@@ -985,6 +1003,35 @@ cannot say who wrote the text. A server that returns a web page returns whatever
 the page holds, so `injection` is opt-in: a finding is a reason to open the
 frame, not a verdict on the server. With `--format sarif` each one is an alert
 that opens at its line.
+
+### Catch a server behind the current revision
+
+The 2026-07-28 revision made the protocol stateless and made `server/discover`
+mandatory. It also tells a client that speaks both eras to send that request
+first on stdio and to fall back to `initialize` when the server refuses it. So the
+answer to one request says which protocol a server has reached, where the
+negotiated revision of a handshake says nothing: a server on both eras answers
+the handshake with the older one by design.
+
+`revision` reads every `server/discover` in a capture and reports the three
+answers that fall short.
+
+```
+servers on no revision as new as 2026-07-28:
+  frame 3, server/discover answered Method not found, so the server predates 2026-07-28, which made the method mandatory
+  frame 3, server/discover was refused with code -32602 (Invalid request parameters)
+  frame 3, server/discover lists 2025-11-25 as its newest revision, and not 2026-07-28
+```
+
+```bash
+mcpsnoop check --fail-on revision session.jsonl
+```
+
+A server behind the current revision still works, since every client keeps the
+older handshake. What it costs is the stateless model, the per-request metadata,
+and for a client that probes first a refused request at the start of every
+session. A capture that never sent `server/discover` gets no verdict, and a
+request still waiting for its answer is the `pending` signal's to report.
 
 ### Catch a call the client stopped waiting for
 

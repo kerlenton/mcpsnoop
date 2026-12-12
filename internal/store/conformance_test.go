@@ -420,3 +420,54 @@ func TestInputRequestsAreUnverifiableAfterRedaction(t *testing.T) {
 		}
 	}
 }
+
+// TestAFallbackToTheHandshakeSettlesTheEra. The specification tells a client that
+// speaks both eras to send server/discover first on stdio and to fall back to
+// initialize when the server refuses it. Recording such a session found the
+// probe's own request arming the 2026-07-28 rules, which then warned on the
+// roots/list the server sent once the legacy handshake had been accepted, a
+// request that revision asks servers to send.
+func TestAFallbackToTheHandshakeSettlesTheEra(t *testing.T) {
+	s := New()
+	modern(s, 1, "server/discover", "")
+	serverFrame(s, 2, `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}`)
+	legacyHandshake(s, 3, "2025-06-18")
+
+	// The server asks for its roots, as 2025-06-18 lets it, and the client answers.
+	asked := serverFrame(s, 6, `{"jsonrpc":"2.0","id":7,"method":"roots/list"}`)
+	if asked.Warning != "" {
+		t.Fatalf("a server-initiated request is legal on 2025-06-18, got %q", asked.Warning)
+	}
+	if asked.Deprecated == "" {
+		t.Fatal("the heads-up that roots is on its way out belongs on the frame")
+	}
+	back := s.Ingest(proxy.Envelope{
+		SessionID: "s1", ServerLabel: "srv", Seq: 7, TS: time.Now(),
+		Direction: proxy.ClientToServer, Transport: proxy.TransportHTTP, MCPProtocolVersion: "2025-06-18",
+		Raw: json.RawMessage(`{"jsonrpc":"2.0","id":7,"result":{"roots":[]}}`),
+	})
+	if back.Warning != "" {
+		t.Fatalf("answering it is legal on 2025-06-18 too, got %q", back.Warning)
+	}
+
+	// A client that declares 2026-07-28 again on the same pipe does not move it
+	// to that era: the server has shaken hands and refuses the envelope.
+	modern(s, 8, "tools/list", "")
+	serverFrame(s, 9, `{"jsonrpc":"2.0","id":8,"error":{"code":-32022,"message":"the initialize handshake is not accepted on a connection serving 2026-07-28"}}`)
+	if again := serverFrame(s, 10, `{"jsonrpc":"2.0","id":9,"method":"roots/list"}`); again.Warning != "" {
+		t.Fatalf("the pipe stays on the handshake era, got %q", again.Warning)
+	}
+}
+
+// TestARefusedProbeWithoutAHandshakeKeepsTheEra. The fallback is what settles the
+// era, not the refusal on its own. A server that declines the discovery request
+// and then sends a request of its own, with no handshake accepted between the
+// two, is still held to the revision the client declared.
+func TestARefusedProbeWithoutAHandshakeKeepsTheEra(t *testing.T) {
+	s := New()
+	modern(s, 1, "server/discover", "")
+	serverFrame(s, 2, `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}`)
+	if ev := serverFrame(s, 3, `{"jsonrpc":"2.0","id":9,"method":"roots/list"}`); !strings.Contains(ev.Warning, "server sent a JSON-RPC request") {
+		t.Fatalf("with no handshake accepted the 2026-07-28 rule still applies, got %q", ev.Warning)
+	}
+}

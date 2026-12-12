@@ -177,6 +177,8 @@ func checkSignalFailureReason(sessionID string, signal checkSignal, count int) s
 		singular, plural = "frame carrying text addressed to the model", "frames carrying text addressed to the model"
 	case checkDeadline:
 		singular, plural = "call past a client's limit", "calls past a client's limit"
+	case checkRevision:
+		singular, plural = "discovery answer without the current revision", "discovery answers without the current revision"
 	default:
 		singular, plural = "signal", "signals"
 	}

@@ -410,7 +410,8 @@ type session struct {
 	subscriptions map[string]*subscription
 	// stateless records that this session was observed carrying at least one
 	// request declaring 2026-07-28 or later, which is what makes the rules that
-	// revision introduced applicable to the frames around it.
+	// revision introduced applicable to the frames around it. An initialize the
+	// server accepted settles it back, see legacyEra.
 	stateless bool
 	// handshakes holds every revision an initialize response settled on. A legacy
 	// request names no revision of its own, so this is how its rules are known,
@@ -1088,7 +1089,9 @@ func (s *Store) Ingest(e proxy.Envelope) EventView {
 		if note := missingProtocolVersionWarning(msg.Params); note != "" {
 			ev.warning = appendWarning(ev.warning, note)
 		}
-		sess.stateless = true
+		if !sess.legacyEra() {
+			sess.stateless = true
+		}
 	}
 
 	if ev.transport == proxy.TransportHTTP && e.Direction == proxy.ClientToServer &&
@@ -1649,6 +1652,9 @@ func (sess *session) applyResponseSideEffects(c *call, msg proxy.RPCMessage, red
 	case "initialize":
 		sess.caps.applyResponse(msg.Result)
 		sess.noteHandshake(msg.Result)
+		if sess.legacyEra() {
+			sess.stateless = false
+		}
 	case "server/discover":
 		sess.caps.applyDiscover(msg.Result)
 	case "tools/list":
@@ -2522,6 +2528,23 @@ func (sess *session) noteHandshake(result json.RawMessage) {
 		sess.handshakes = make(map[string]struct{})
 	}
 	sess.handshakes[r.ProtocolVersion] = struct{}{}
+}
+
+// legacyEra reports whether an initialize the server accepted settled this pipe
+// on the handshake era.
+//
+// The specification tells a client that speaks both eras to send server/discover
+// first on stdio and to fall back to initialize when the server refuses it. The
+// probe declares 2026-07-28, so the session has carried the revision, but the
+// server declined it, and on the connection that follows a server-initiated
+// request is what 2025-11-25 and earlier ask for. Judging those frames by the
+// revision the server just refused warned on a conforming session, and the
+// warning fails a default check run. A later request may declare 2026-07-28
+// again, which the server refuses on a connection that has shaken hands, so
+// the era holds for the rest of the pipe.
+func (sess *session) legacyEra() bool {
+	version := sess.handshakeRevision()
+	return version != "" && !atLeastRevision(version, statelessFrom)
 }
 
 // handshakeRevision is the one revision every handshake in the session settled
