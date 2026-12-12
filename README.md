@@ -320,6 +320,7 @@ check without the action, the signals it can fail on and the exit codes are in
 
 | Page | What is in it |
 |---|---|
+| [What 32 popular MCP servers do on the wire](docs/servers-2026-12.md) | the newest Docker Hub image and the newest release of 32 popular MCP servers, measured: protocol revision, annotations, context cost, and what the audit found in mcpsnoop itself |
 | [Checking sessions in CI](docs/CI.md) | replaying a recording against every build, every signal `check` can fail on, exit codes, assertions, JUnit, SARIF and JSON reports, comparing two sessions, and wiring it up without the action |
 | [OpenTelemetry and Prometheus](docs/OPENTELEMETRY.md) | the spans and what they carry, streaming them to a collector, and live tool metrics |
 | [Using mcpsnoop](docs/USING.md) | keys, filtering, export formats, replay, what a server asked your user for, cost in context, stats across captures, what each client actually sends, the server inventory, remote machines and the config file |
