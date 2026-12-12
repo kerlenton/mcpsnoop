@@ -43,7 +43,7 @@ client is not touched, and the spans describe what actually crossed the wire.
 | `gen_ai.operation.name` | `execute_tool`, on the span that stands for a tool execution and nothing else |
 | `gen_ai.prompt.name` | on `prompts/get` |
 | `jsonrpc.request.id` | when the request carried a non-null id |
-| `rpc.response.status_code` | when the response carried a JSON-RPC error code |
+| `rpc.status_code` | when the response carried a JSON-RPC error code |
 | `error.type` | on the span that failed, the error code, or `tool_error` for a result with `isError` |
 | `network.transport` | `pipe` on stdio, `tcp` on HTTP |
 | `server.address`, `server.port` | on an HTTP capture |
@@ -53,6 +53,11 @@ rather than every tool collapsing into one `tools/call`. The resource URI stays
 out of the name on purpose, because a URI per span is the high-cardinality case
 the convention tells instrumentation to avoid.
 
+A JSON-RPC error code travels as `rpc.status_code`, the name the conventions
+settled on in their v0.1.0 release. Releases of mcpsnoop before this one wrote it
+as `rpc.response.status_code`, so a dashboard keyed on the old name needs the new
+one.
+
 There is no `mcp.session.id`. It identifies a connection-scoped MCP session, and
 2026-07-28 removed that concept, so a current capture has nothing to put there.
 mcpsnoop's own capture id is a different identifier and travels as
@@ -61,6 +66,20 @@ mcpsnoop's own capture id is a different identifier and travels as
 The payload argument and result attributes the convention marks opt-in are not
 emitted. They carry the bytes themselves, which an export is not the place for by
 default, and redaction is the flag that decides what leaves the machine.
+
+Every span also carries attributes of mcpsnoop's own, for what the convention has
+no field. A dashboard keyed on them is a dashboard keyed on mcpsnoop, not on the
+convention.
+
+| Attribute | When |
+|---|---|
+| `rpc.system`, `rpc.method` | always, the generic RPC names, kept for dashboards already keyed on them |
+| `mcpsnoop.call.id`, `mcpsnoop.call.status`, `mcpsnoop.call.state` | always |
+| `mcpsnoop.call.is_tool`, `mcpsnoop.call.is_error`, `mcpsnoop.call.tool_error` | always |
+| `mcpsnoop.call.direction` | always, which peer opened the exchange |
+| `mcpsnoop.call.tool_name` | when the call names a tool |
+| `mcpsnoop.call.duration_ms` | when a duration was measured |
+| `mcpsnoop.call.cancelled_at`, `mcpsnoop.call.cancel_reason`, `mcpsnoop.call.late_result` | on a call the client cancelled, the last one only when its answer arrived anyway |
 
 ## Operations that took more than one request
 
@@ -99,6 +118,7 @@ the parent carry the outcome, since the earlier hops were answered with
 | `mcpsnoop.call.id` | every hop | the id the operation opened with, which groups the hops |
 | `mcpsnoop.hop.index` | every hop | its place in the operation, from zero |
 | `mcpsnoop.hop.asked` | a hop that asked for input | what the answer asked the client for, as an array |
+| `mcpsnoop.hop.asked_unknown` | a hop whose answer is no longer readable | set to true, since a live store can release that frame's body |
 | `mcpsnoop.hop.client_turnaround_ms` | every hop after the first | the wait before it |
 
 `prompts/get` and `resources/read` can take more than one request too. The

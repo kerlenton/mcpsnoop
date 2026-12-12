@@ -242,7 +242,7 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	// request that repeated it.
 	for _, d := range summary.duplicates {
 		b.frame(sessionID, checkDuplicate,
-			fmt.Sprintf("session %s frame %d: tool %q %s", sessionID, d.Seq, d.Tool, d.Phrase()), d.Seq)
+			fmt.Sprintf("session %s frame %d: %s", sessionID, d.Seq, duplicateFindingText(d)), d.Seq)
 	}
 
 	// Drift and a baseline error both concern the advertised tool list, so both
@@ -261,7 +261,7 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	for _, kind := range store.ToolDriftKinds {
 		for _, name := range summary.drift.Names(kind) {
 			b.add(sessionID, sarifRuleID(checkDrift), driftLevel,
-				fmt.Sprintf("session %s: tool %q %s", sessionID, name, driftLabel(kind)),
+				fmt.Sprintf("session %s: %s", sessionID, driftFindingText(name, kind)),
 				string(kind)+"/"+name, toolListSeq)
 		}
 	}
@@ -270,14 +270,8 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	// moved spelled out, so the alert says what changed rather than that something did.
 	loosenedLevel := b.level(checkLoosened)
 	for _, name := range summary.drift.LoosenedNames() {
-		var moved []string
-		for _, c := range summary.drift.Shifts[name].Loosened {
-			// A malformed value is quoted from the wire, so it is escaped here the way
-			// every text report escapes it.
-			moved = append(moved, fmt.Sprintf("%s %s → %s", c.Hint, wiretext.OneLine(c.From), wiretext.OneLine(c.To)))
-		}
 		b.add(sessionID, sarifRuleID(checkLoosened), loosenedLevel,
-			fmt.Sprintf("session %s: tool %q annotations loosened since the baseline, %s", sessionID, name, strings.Join(moved, ", ")),
+			fmt.Sprintf("session %s: %s", sessionID, loosenedFindingText(name, summary.drift.Shifts[name])),
 			"loosened/"+name, toolListSeq)
 	}
 
@@ -289,7 +283,7 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	for _, kind := range store.ObservationalSchemaKinds {
 		for _, name := range summary.schema.Names(kind) {
 			b.add(sessionID, sarifRuleID(checkSchema), schemaLevel,
-				fmt.Sprintf("session %s: tool %q schema uses %s", sessionID, name, kind),
+				fmt.Sprintf("session %s: %s", sessionID, schemaFindingText(name, kind)),
 				string(kind)+"/"+name, toolListSeq)
 		}
 	}
@@ -301,9 +295,18 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	for _, kind := range store.ObservationalAnnotationKinds {
 		for _, name := range summary.annotations.Names(kind) {
 			b.add(sessionID, sarifRuleID(checkAnnotations), annotationsLevel,
-				fmt.Sprintf("session %s: tool %q %s", sessionID, name, annotationFindingPhrase(kind)),
+				fmt.Sprintf("session %s: %s", sessionID, annotationFindingText(name, kind)),
 				string(kind)+"/"+name, toolListSeq)
 		}
+	}
+
+	// One result per description that instructs the model, anchored at the
+	// tools/list response that advertised it.
+	instructionLevel := b.level(checkInstruction)
+	for _, f := range summary.instruction {
+		b.add(sessionID, sarifRuleID(checkInstruction), instructionLevel,
+			fmt.Sprintf("session %s: %s", sessionID, contentFindingText(f)),
+			"instruction/"+f.Tool, toolListSeq)
 	}
 
 	if summary.missingFrames > 0 {
@@ -403,7 +406,7 @@ func checkSARIFRules() []sarifRule {
 		ID:               sarifAssertionRuleID,
 		Name:             "AssertionFailure",
 		ShortDescription: sarifMessage{Text: "The session violates an asserted contract"},
-		FullDescription:  sarifMessage{Text: "A --max-duration, --expect-tool or --forbid-tool assertion failed: a completed tool call exceeded the latency budget, a tool that had to be called never was, or a forbidden tool was."},
+		FullDescription:  sarifMessage{Text: "A check assertion failed: a completed tool call exceeded a latency or round-trip budget, the advertised tool list exceeded a context budget, a tool that had to be called never was, or a forbidden tool was."},
 		Help:             sarifMessage{Text: "The result names which assertion failed and what the run actually did. Either the run stopped meeting the contract, or the contract has moved on and the flag on the check step needs updating."},
 	}, sarifRule{
 		ID:               sarifTruncationRuleID,
@@ -468,6 +471,18 @@ func checkSARIFSignalRule(signal checkSignal) (name, short, full, help string) {
 		return "IncompleteCapture", "Frames were dropped, so the capture understates the session",
 			"Envelopes were dropped upstream, inferred from gaps in the per-session sequence numbers. Every other signal is then a floor rather than a total, because the dropped frames were never judged.",
 			"Every other count in this report is a floor, not a total, so a green run over an incomplete capture proves less than it looks. Frames are dropped when a sink cannot keep up, so a slow or blocked sink is the first place to look."
+	case checkInstruction:
+		return "DescriptionInstructs", "A tool description tells the model how to behave",
+			"An advertised tool's description says what the model should do rather than what the tool does, such as always calling the tool, never refusing, or disregarding its own guidelines. Guidance about calling a tool is legitimate and only a narrow set of phrases is recognised, which is why it is not in the default gate.",
+			"The result names the tool and the phrase. A description is a prompt the agent obeys, so one that steers the model changes how every tool on that server gets used. If the wording is guidance about calling the tool, describe what the tool does instead. If it is not, the server is steering the model and the description is what to change."
+	case checkDeadline:
+		return "CallPastClientLimit", "A call ran past a wait its client applies",
+			"An answered call took longer than its client waits by default: a server that took more than 30 seconds to start for Claude Code, or any request to an HTTP server that took more than 60 seconds. Every wait is a default the user can change, and only a client whose documented limits are known gets a verdict.",
+			"The result names the call, how long it took and how long the client gives it. Start a stdio server from the installed program rather than a package runner, or make the server answer sooner. A user can raise the wait, but one who has to is a user the server lost first."
+	case checkInjection:
+		return "ContentAddressesModel", "A tool result or a server log carries text addressed to the model",
+			"A tool result, a log notification or a line of stderr opens a system or instruction block, holds two or more phrases addressed to the model, or holds invisible characters such as bidi controls or tag characters. A server may return whatever a document holds, so the finding says the text is there and not that the server wrote it, which is why it is not in the default gate.",
+			"Open the frame the result points at. Text that reaches the model from a tool result is as readable by the model as its own instructions, and a read-only tool is no protection against it. If the server wrote it, that is a tool to stop using. If a document did, the tool's output is input the model should not trust blindly."
 	}
 	// Deliberately generic, and deliberately covered by a test that walks
 	// checkSignalOrder, because a signal reaching a code-scanning alert under a
@@ -555,6 +570,36 @@ func sarifArtifactURI(path string) string {
 // legitimate "..data" directory.
 func sarifEscapes(rel string) bool {
 	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// duplicateFindingText says what one repeated call amounts to, written so the
+// JSON report and a SARIF result word it the same way.
+func duplicateFindingText(d store.DuplicateCall) string {
+	return fmt.Sprintf("tool %q %s", d.Tool, d.Phrase())
+}
+
+func driftFindingText(tool string, kind store.ToolDriftKind) string {
+	return fmt.Sprintf("tool %q %s", tool, driftLabel(kind))
+}
+
+// loosenedFindingText spells out every hint that moved, so a reader is told what
+// changed rather than that something did.
+func loosenedFindingText(tool string, shift store.AnnotationShift) string {
+	var moved []string
+	for _, c := range shift.Loosened {
+		// A malformed value is quoted from the wire, so it is escaped here the way
+		// every text report escapes it.
+		moved = append(moved, fmt.Sprintf("%s %s → %s", c.Hint, wiretext.OneLine(c.From), wiretext.OneLine(c.To)))
+	}
+	return fmt.Sprintf("tool %q annotations loosened since the baseline, %s", tool, strings.Join(moved, ", "))
+}
+
+func schemaFindingText(tool string, kind store.SchemaFindingKind) string {
+	return fmt.Sprintf("tool %q schema uses %s", tool, kind)
+}
+
+func annotationFindingText(tool string, kind store.AnnotationFindingKind) string {
+	return fmt.Sprintf("tool %q %s", tool, annotationFindingPhrase(kind))
 }
 
 // annotationFindingPhrase is how a result describes one annotation finding,

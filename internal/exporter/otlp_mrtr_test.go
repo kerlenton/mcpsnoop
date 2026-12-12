@@ -305,14 +305,14 @@ func TestMultiRoundTripFailureLandsOnTheLastHopAndTheParent(t *testing.T) {
 		t.Fatalf("got %d parents and %d hops", len(parents), len(hops))
 	}
 	first, last, parent := hops[0], hops[1], parents[0]
-	if first.has("error.type") || first.has("rpc.response.status_code") || first.StatusCode != "STATUS_CODE_OK" {
+	if first.has("error.type") || first.has("rpc.status_code") || first.StatusCode != "STATUS_CODE_OK" {
 		t.Errorf("the input_required hop succeeded as a request, got status %s and error.type present %v", first.StatusCode, first.has("error.type"))
 	}
 	if got := last.str(t, "error.type"); got != "-32602" {
 		t.Errorf("last hop error.type = %q", got)
 	}
-	if got := last.str(t, "rpc.response.status_code"); got != "-32602" {
-		t.Errorf("last hop rpc.response.status_code = %q", got)
+	if got := last.str(t, "rpc.status_code"); got != "-32602" {
+		t.Errorf("last hop rpc.status_code = %q", got)
 	}
 	if last.StatusCode != "STATUS_CODE_ERROR" || last.StatusMsg != "seat no longer available" {
 		t.Errorf("last hop status = %s %q, want ERROR carrying the JSON-RPC message", last.StatusCode, last.StatusMsg)

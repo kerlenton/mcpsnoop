@@ -32,6 +32,8 @@ var frameSignals = []struct {
 	{checkDeprecated, "deprecated features"},
 	{checkLateResult, "late results"},
 	{checkPending, "pending calls"},
+	{checkInjection, "text addressed to the model"},
+	{checkDeadline, "calls past a client's limit"},
 }
 
 // frameFindings lists every frame a frame-level signal counted in one session,
@@ -41,8 +43,24 @@ func frameFindings(st *store.Store, sessionID string) []frameFinding {
 	add := func(signal checkSignal, seq uint64, text string) {
 		findings = append(findings, frameFinding{signal: signal, seq: seq, text: text})
 	}
+	// Read once and placed at its frame inside the walk below, so a finding stays
+	// in timeline order with the rest.
+	addressed := make(map[uint64]string)
+	for _, f := range st.InjectionFindings(sessionID) {
+		addressed[f.Seq] = contentFindingText(f)
+	}
+	pastLimit := make(map[uint64]string)
+	for _, f := range deadlineFindings(st, sessionID) {
+		pastLimit[f.seq] = deadlineFindingText(f)
+	}
 	pending := make(map[string]bool)
 	for _, event := range st.Timeline(sessionID) {
+		if text, ok := addressed[event.Seq]; ok {
+			add(checkInjection, event.Seq, text)
+		}
+		if text, ok := pastLimit[event.Seq]; ok {
+			add(checkDeadline, event.Seq, text)
+		}
 		if event.Errored {
 			// Keyed off the frames the store counted the errors on, so the report
 			// names them rather than re-deriving the conditions and drifting from the

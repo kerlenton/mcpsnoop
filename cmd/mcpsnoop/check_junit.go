@@ -171,6 +171,12 @@ func checkSignalFailureReason(sessionID string, signal checkSignal, count int) s
 		singular, plural = "tool whose annotations loosened since the baseline", "tools whose annotations loosened since the baseline"
 	case checkAnnotations:
 		singular, plural = "annotation finding", "annotation findings"
+	case checkInstruction:
+		singular, plural = "description that instructs the model", "descriptions that instruct the model"
+	case checkInjection:
+		singular, plural = "frame carrying text addressed to the model", "frames carrying text addressed to the model"
+	case checkDeadline:
+		singular, plural = "call past a client's limit", "calls past a client's limit"
 	default:
 		singular, plural = "signal", "signals"
 	}

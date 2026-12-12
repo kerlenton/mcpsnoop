@@ -41,9 +41,22 @@ const (
 	// checkAnnotations reports tools that declare their behaviour badly or not at
 	// all. Opt-in like schema, since every hint is optional.
 	checkAnnotations checkSignal = "annotations"
+	// checkInstruction reports a tool description that tells the model how to
+	// behave. Opt-in, since guidance about calling a tool is legitimate and only
+	// a narrow set of phrases is recognised.
+	checkInstruction checkSignal = "instruction"
+	// checkInjection reports a tool result or a server log line carrying text
+	// addressed to the model. Opt-in, since a server may return whatever a
+	// document holds, and the wire cannot say who wrote it.
+	checkInjection checkSignal = "injection"
+	// checkDeadline reports a call that ran past a wait its own client applies,
+	// a server that took longer to start than the client allows. Opt-in, since
+	// every wait is a default the user can change, and only a client whose
+	// documented limits are known gets a verdict.
+	checkDeadline checkSignal = "deadline"
 )
 
-var checkSignalOrder = []checkSignal{checkError, checkInvalid, checkWarn, checkMismatch, checkPending, checkLateResult, checkDuplicate, checkDrift, checkLoosened, checkDeprecated, checkIncomplete, checkSchema, checkAnnotations}
+var checkSignalOrder = []checkSignal{checkError, checkInvalid, checkWarn, checkMismatch, checkPending, checkLateResult, checkDuplicate, checkDrift, checkLoosened, checkDeprecated, checkIncomplete, checkSchema, checkAnnotations, checkInstruction, checkInjection, checkDeadline}
 
 type checkOutputFormat string
 
@@ -51,6 +64,7 @@ const (
 	checkFormatText  checkOutputFormat = "text"
 	checkFormatJUnit checkOutputFormat = "junit"
 	checkFormatSARIF checkOutputFormat = "sarif"
+	checkFormatJSON  checkOutputFormat = "json"
 )
 
 type checkSummary struct {
@@ -66,6 +80,9 @@ type checkSummary struct {
 	drift           store.ToolDrift
 	schema          store.SchemaReport
 	annotations     store.AnnotationReport
+	instruction     []store.ContentFinding
+	injection       []store.ContentFinding
+	deadline        []deadlineFinding
 	duplicates      []store.DuplicateCall
 	baselineCreated bool
 }
@@ -77,7 +94,7 @@ func newCheckCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "check [session-id|log.jsonl|directory|-]...",
 		Short: "Fail when a captured session violates a signal or an assertion",
-		Long:  "Check a captured session against signals (errors, invalid frames, warnings, routing-header mismatches, calls that never got a response, results that arrived after cancellation, tool calls repeated before the first attempt's outcome was known, tool-definition drift, tool annotations loosened since the baseline, deprecated protocol features, dropped frames that leave the capture incomplete, schemas that travel badly across clients, tools that declare their behaviour badly or not at all) and assertions (a tool-call latency budget, a round-trip budget, and tools that must or must not have been called). With no session, the newest session log is checked. Several logs, or a directory of them, are checked together, each session on its own. Use - to read one from stdin.",
+		Long:  "Check a captured session against signals (errors, invalid frames, warnings, routing-header mismatches, calls that never got a response, results that arrived after cancellation, tool calls repeated before the first attempt's outcome was known, tool-definition drift, tool annotations loosened since the baseline, deprecated protocol features, dropped frames that leave the capture incomplete, schemas that travel badly across clients, tools that declare their behaviour badly or not at all, tool descriptions that instruct the model, text in a tool result or a server log that addresses the model, or a call that ran past a wait its client applies) and assertions (a tool-call latency budget, a round-trip budget, a context budget for the advertised tool list, and tools that must or must not have been called). With no session, the newest session log is checked. Several logs, or a directory of them, are checked together, each session on its own. Use - to read one from stdin.",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			signals, err := parseCheckSignals(failOn)
@@ -87,6 +104,10 @@ func newCheckCmd() *cobra.Command {
 			}
 			format, err := parseCheckOutputFormat(formatFlag)
 			if err != nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), "mcpsnoop check:", err)
+				return exitCode(2)
+			}
+			if err := assertions.validate(); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "mcpsnoop check:", err)
 				return exitCode(2)
 			}
@@ -138,10 +159,18 @@ func newCheckCmd() *cobra.Command {
 				if checkFailed(summaries, signals) {
 					anyFailed = true
 				}
+			case checkFormatJSON:
+				if err := writeCheckJSON(cmd.OutOrStdout(), sessionLog, summaries, signals, assertionFailures); err != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), "mcpsnoop check:", err)
+					return exitCode(2)
+				}
+				if checkFailed(summaries, signals) {
+					anyFailed = true
+				}
 			default:
 				for i, summary := range summaries {
-					fmt.Fprintf(cmd.OutOrStdout(), "session %s: errors=%d invalid=%d warnings=%d mismatches=%d pending=%d late_results=%d deprecated=%d missing_frames=%d schema_findings=%d annotation_findings=%d duplicates=%d\n",
-						summary.sessionID, summary.errors, summary.invalid, summary.warnings, summary.mismatches, summary.pending, summary.lateResults, summary.deprecated, summary.missingFrames, summary.schema.Count(), summary.annotations.Count(), len(summary.duplicates))
+					fmt.Fprintf(cmd.OutOrStdout(), "session %s: errors=%d invalid=%d warnings=%d mismatches=%d pending=%d late_results=%d deprecated=%d missing_frames=%d schema_findings=%d annotation_findings=%d duplicates=%d instruction_findings=%d injection_findings=%d deadline_findings=%d\n",
+						summary.sessionID, summary.errors, summary.invalid, summary.warnings, summary.mismatches, summary.pending, summary.lateResults, summary.deprecated, summary.missingFrames, summary.schema.Count(), summary.annotations.Count(), len(summary.duplicates), len(summary.instruction), len(summary.injection), len(summary.deadline))
 					if summary.baselineCreated {
 						// No baseline existed, so this run trusted the current definitions
 						// rather than verifying them. Say so, or an ephemeral CI reads green
@@ -161,6 +190,9 @@ func newCheckCmd() *cobra.Command {
 					}
 					if !summary.annotations.Empty() {
 						writeAnnotationFindings(cmd.OutOrStdout(), summary.annotations)
+					}
+					if len(summary.instruction) > 0 {
+						writeInstructionFindings(cmd.OutOrStdout(), summary.instruction)
 					}
 					if len(summary.duplicates) > 0 {
 						writeDuplicateCalls(cmd.OutOrStdout(), summary.duplicates)
@@ -188,14 +220,18 @@ func newCheckCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().SortFlags = false
-	cmd.Flags().StringVar(&failOn, "fail-on", "error,invalid,warn", "comma-separated signals to fail on, any of error, invalid, warn, mismatch, pending, late-result, duplicate, drift, loosened, deprecated, incomplete, schema, annotations")
-	cmd.Flags().StringVar(&formatFlag, "format", string(checkFormatText), "output format, one of text, junit, or sarif")
+	cmd.Flags().StringVar(&failOn, "fail-on", "error,invalid,warn", "comma-separated signals to fail on, any of error, invalid, warn, mismatch, pending, late-result, duplicate, drift, loosened, deprecated, incomplete, schema, annotations, instruction, injection, deadline")
+	cmd.Flags().StringVar(&formatFlag, "format", string(checkFormatText), "output format, one of text, junit, sarif, or json")
 	cmd.Flags().StringVar(&baselineDir, "baseline", "", "tool-baseline directory to compare against (default: the mcpsnoop state dir); point CI at a persisted or checked-in directory")
 	cmd.Flags().DurationVar(&assertions.maxDuration, "max-duration", 0, "fail if any completed tool call exceeds this wall-clock duration, including time a user spent answering an elicitation (e.g. 500ms), disabled when zero")
 	cmd.Flags().DurationVar(&assertions.maxServerDuration, "max-server-duration", 0, "fail if the server's own share of any completed tool call exceeds this duration, excluding time the client took to answer, disabled when zero")
 	cmd.Flags().IntVar(&assertions.maxRoundTrips, "max-round-trips", 0, "fail if any tool call took more than this many requests, which multi round-trip requests make possible, disabled when zero")
 	cmd.Flags().StringArrayVar(&assertions.expectTools, "expect-tool", nil, "fail if this tool was never called, repeatable")
 	cmd.Flags().StringArrayVar(&assertions.forbidTools, "forbid-tool", nil, "fail if this tool was called, repeatable")
+	cmd.Flags().IntVar(&assertions.maxToolDefBytes, "max-tool-def-bytes", 0, "fail if the advertised tool definitions weigh more than this many bytes in total, measured with insignificant whitespace removed, disabled when zero")
+	cmd.Flags().IntVar(&assertions.maxTools, "max-tools", 0, "fail if the server advertises more tools than this, disabled when zero")
+	cmd.Flags().IntVar(&assertions.maxToolDescBytes, "max-tool-desc-bytes", 0, "fail if any advertised tool's description is longer than this many bytes, disabled when zero")
+	cmd.Flags().Float64Var(&assertions.bytesPerToken, "bytes-per-token", 0, "add an estimated token count beside every byte count in a context budget message, assuming this many bytes per token, off when zero")
 	return cmd
 }
 
@@ -214,6 +250,22 @@ type checkAssertions struct {
 	maxRoundTrips     int
 	expectTools       []string
 	forbidTools       []string
+	// The context budgets judge the advertised tool list rather than the calls,
+	// each off by default. maxToolDefBytes is for the whole list and
+	// maxToolDescBytes for any one description. bytesPerToken adds an estimated
+	// token count to a message when set, and changes nothing that is measured.
+	maxToolDefBytes  int
+	maxTools         int
+	maxToolDescBytes int
+	bytesPerToken    float64
+}
+
+// validate rejects a budget that could not be applied as written.
+func (a checkAssertions) validate() error {
+	if a.bytesPerToken < 0 {
+		return errors.New("--bytes-per-token must be a positive number of bytes")
+	}
+	return nil
 }
 
 // eval returns one message per assertion the session violates, empty when all
@@ -221,7 +273,8 @@ type checkAssertions struct {
 // The latency budget only judges calls that got a response, since a call that
 // never did has no real latency and is the pending signal's job.
 func (a checkAssertions) eval(st *store.Store, sessionID string) []string {
-	if a.maxDuration <= 0 && a.maxServerDuration <= 0 && a.maxRoundTrips <= 0 &&
+	if a.maxDuration <= 0 && a.maxServerDuration <= 0 && a.maxRoundTrips <= 0 && a.maxToolDefBytes <= 0 &&
+		a.maxTools <= 0 && a.maxToolDescBytes <= 0 &&
 		len(a.expectTools) == 0 && len(a.forbidTools) == 0 {
 		return nil
 	}
@@ -259,6 +312,9 @@ func (a checkAssertions) eval(st *store.Store, sessionID string) []string {
 	}
 	if a.maxServerDuration > 0 || a.maxRoundTrips > 0 {
 		failures = append(failures, a.evalInteractions(st, sessionID)...)
+	}
+	if a.maxToolDefBytes > 0 || a.maxTools > 0 || a.maxToolDescBytes > 0 {
+		failures = append(failures, a.evalToolCost(st, sessionID)...)
 	}
 	for _, name := range a.expectTools {
 		if !called[name] {
@@ -338,10 +394,10 @@ func parseCheckSignals(value string) (map[checkSignal]bool, error) {
 	for _, part := range strings.Split(value, ",") {
 		signal := checkSignal(strings.TrimSpace(part))
 		switch signal {
-		case checkError, checkInvalid, checkWarn, checkMismatch, checkPending, checkLateResult, checkDuplicate, checkDrift, checkLoosened, checkDeprecated, checkIncomplete, checkSchema, checkAnnotations:
+		case checkError, checkInvalid, checkWarn, checkMismatch, checkPending, checkLateResult, checkDuplicate, checkDrift, checkLoosened, checkDeprecated, checkIncomplete, checkSchema, checkAnnotations, checkInstruction, checkInjection, checkDeadline:
 			signals[signal] = true
 		default:
-			return nil, fmt.Errorf("--fail-on must contain error, invalid, warn, mismatch, pending, late-result, duplicate, drift, loosened, deprecated, incomplete, schema, or annotations, got %q", part)
+			return nil, fmt.Errorf("--fail-on must contain error, invalid, warn, mismatch, pending, late-result, duplicate, drift, loosened, deprecated, incomplete, schema, annotations, instruction, injection, or deadline, got %q", part)
 		}
 	}
 	return signals, nil
@@ -355,8 +411,10 @@ func parseCheckOutputFormat(value string) (checkOutputFormat, error) {
 		return checkFormatJUnit, nil
 	case checkFormatSARIF:
 		return checkFormatSARIF, nil
+	case checkFormatJSON:
+		return checkFormatJSON, nil
 	default:
-		return "", fmt.Errorf("--format must be text, junit, or sarif, got %q", value)
+		return "", fmt.Errorf("--format must be text, junit, sarif, or json, got %q", value)
 	}
 }
 
@@ -527,6 +585,11 @@ func summarizeCheck(st *store.Store, baselines *toolbaseline.Manager) []checkSum
 		if report, ok := st.AnnotationFindings(header.ID); ok {
 			summary.annotations = report
 		}
+		if findings, ok := st.InstructionFindings(header.ID); ok {
+			summary.instruction = findings
+		}
+		summary.injection = st.InjectionFindings(header.ID)
+		summary.deadline = deadlineFindings(st, header.ID)
 		summary.duplicates = st.Duplicates(header.ID)
 		for _, event := range st.Timeline(header.ID) {
 			if event.Kind == store.EventInvalid {
@@ -633,6 +696,12 @@ func (s checkSummary) count(signal checkSignal) int {
 		return s.schema.Count()
 	case checkAnnotations:
 		return s.annotations.Count()
+	case checkInstruction:
+		return len(s.instruction)
+	case checkInjection:
+		return len(s.injection)
+	case checkDeadline:
+		return len(s.deadline)
 	default:
 		return 0
 	}

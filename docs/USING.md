@@ -8,14 +8,16 @@
 | `esc` | back / undo filter or clear | | `:` | command |
 | `j` / `k` | move | | `r` / `R` | replay / edit and replay |
 | `g` / `G` | top / bottom | | `c` | capabilities |
-| `ctrl-f` / `ctrl-b` | page | | `s` | tool summary |
-| `p` | pause | | `y` | copy |
-| `shift`+`<key>` | sort by column | | `e` | export |
-| `ctrl-d` | delete session | | `f` | follow |
-| `ctrl-l` | clear stream view, `esc` restores | | | |
+| `[` / `]` | previous / next session | | `s` | tool summary |
+| `ctrl-f` / `ctrl-b` | page | | `l` | what servers asked the user for |
+| `p` | pause | | `i` | interactions with per-hop timing |
+| `shift`+`<key>` | sort by column | | `y` | copy |
+| `ctrl-d` | delete session | | `e` | export |
+| `ctrl-l` | clear stream view, `esc` restores | | `f` | follow |
 | `?` | help | | | |
 
-Press `?` in the app for the full list.
+Press `?` in the app for the full list. Inside a frame, `/` searches within it,
+`n` / `N` move between matches, and `x` jumps to the frame it pairs with.
 
 `enter` on a frame opens the inspector, which shows the frame's own bytes and,
 above them, everything mcpsnoop concluded about it, the warning, an observation,
@@ -33,8 +35,8 @@ matches the method, tool, id, and payload.
 | `method:` | JSON-RPC method | `method:tools/call` |
 | `id:` | request id, and any retry continuing it | `id:7` |
 | `task:` | task id | `task:01J...` |
-| `dir:` | direction (`c2s`, `s2c`) | `dir:s2c` |
-| `kind:` | frame type (`req`, `resp`, `notify`, `stderr`, `invalid`) | `kind:invalid` |
+| `dir:` | direction (`c2s`, `s2c`, `stderr`) | `dir:s2c` |
+| `kind:` | frame type (`req`, `resp`, `notify`, `stderr`, `invalid`, `transport`) | `kind:invalid` |
 | `status:` | call outcome (`ok`, `error`, `cancel`, `late`, `cancelled`, `pending`, `bad`, `warn`, `mismatch`, or an HTTP status like `401`) | `status:error` |
 
 Stack tokens to get specific.
@@ -449,7 +451,8 @@ than passed off as the command that ran. Two runs of one server, one scrubbed
 and one not, are two rows. mcpsnoop cannot know what the placeholder replaced,
 and merging them would mean guessing the hidden halves matched. One server run
 under two `--label` values is one row carrying both names, since the key is the
-command rather than the name.
+command rather than the name. A tool baseline is keyed the other way round, by
+`--label`, so the same server run under two labels keeps two.
 
 Nothing in a row is written by mcpsnoop. A command comes from whoever installed
 the server, a working directory comes off the filesystem, and a derived label

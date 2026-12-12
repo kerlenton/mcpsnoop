@@ -33,8 +33,8 @@ server notification, progress and logging among them, is not replayed, so a
 mocked call completes without the progress the original reported.
 
 Stdio captures only: a session explicitly captured on another transport
-(HTTP) is refused, since ConnID and transport semantics are out of scope for
-this issue. A legacy log whose frames name no transport is accepted.
+(HTTP) is refused, since the mock serves stdio and does not model an HTTP
+exchange. A legacy log whose frames name no transport is accepted.
 
 There is no - stdin form. The mock serves MCP requests on stdin, so a capture
 piped on stdin would consume the very stream the server role needs; passing -
