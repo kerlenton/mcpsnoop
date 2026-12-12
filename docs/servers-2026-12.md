@@ -1,84 +1,136 @@
-# What 32 popular MCP servers do on the wire
+# What an MCP server sends before its first call
 
-Measured on 12 December 2026 with [mcpsnoop](../README.md) 0.29.0, a proxy that sits between an MCP client and a server and records every frame. Every number below comes from a capture. The method is at the end, and the full table is at the bottom.
+Measured on 12 December 2026 with [mcpsnoop](../README.md) 0.29.0, a proxy that sits between an MCP client and a server and keeps every frame. I recorded 32 of the most-pulled servers (14.5 million pulls between them) and the newest release of 22 of them. What follows is what a person who attaches one of these servers runs into, with numbers, and what can be done about each. The method and its limits are at the end.
 
-## The short version
+## Do this
 
-1. **Docker's MCP catalog hands out old servers.** For the 32 most-pulled servers (14.5 million pulls between them), the newest image on Docker Hub is 157 to 588 days old, with a median of 275 days. Not one of those 32 images supports the 2026 revision of the protocol. Twelve of them speak the very first revision, from November 2024.
-2. **The projects are far ahead of their images.** I also ran the newest release of 22 of the same servers. Ten of those list the 2026 revision. Of the 19 that still have an active release line, 9 do not: 8 answer the discovery request with "Method not found", and 1 refuses the request.
-3. **Annotations improved a lot in the releases, and the images strip them out.** 90% of the tools in the newest releases carry a behaviour hint, against 61% in the images. Four active servers still ship none.
+1. **Look at what the server sends before you attach it.** A client that loads every tool upfront puts up to 35K tokens in front of the model before anything is called. Six current releases are over 10K each.
+2. **Ask the server for fewer tools if it has a way to do that.** GitHub's goes from 46 tools to 19 with one variable.
+3. **Installed it from Docker's MCP catalog? Install it from npm or PyPI instead.** Those images are 157 to 588 days old, and none of the 22 I could compare is the project's current release.
+4. **Every call asks for approval?** The server ships no annotations. Four current releases still ship none.
 
-## The images are old
+## 1. What the server sends before the first call
 
-Docker's catalog pins each server to an image digest. I took the newest tag published for each of the 32 repositories, which for 31 of them is `latest` and is also what the catalog pins. These are not obscure projects: the list includes GitHub, Sentry, Notion, Grafana, Playwright, Atlassian, MongoDB, Redis and the reference servers from the MCP project.
+A client asks a server for its tools once, at the start. What it does with the list is the client's decision. One that loads everything upfront hands the model every definition on every turn. Nothing has been called yet, and the context is already spent. Prompt caching makes the repeat cheaper, not smaller.
 
-| What the image holds | Example |
+[Claude Code](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search), on Opus 4, Sonnet 4, Haiku 4.5 and later models, does something else by default. It keeps MCP tools back, loads tool names and server instructions first, and fetches a definition when the model searches for it. VS Code's client supports dynamic tool discovery as well. I measured servers, not clients, so the table is what each server hands to whichever client connects. It is the whole bill for a client that loads upfront, and the size of what the others load from.
+
+The newest release of each of the 22 servers I could run, heaviest first. Token counts assume four bytes per token, which is a guess, and your model's ratio is its own.
+
+| Server | Tools | Whole list | Name, description, input schema | The rest |
+|---|---|---|---|---|
+| Sentry 4.8.0 | 79 | 293 KB | 138 KB | 154 KB |
+| GitHub v2.3.0 | 46 | 201 KB | 50 KB | 151 KB |
+| Brave Search 2.2.0 | 9 | 125 KB | 38 KB | 87 KB |
+| Grafana 2.8.0 | 83 | 124 KB | 104 KB | 19 KB |
+| Atlassian 0.24.10 | 96 | 119 KB | 92 KB | 28 KB |
+| Notion 2.6.2 | 24 | 76 KB | 75 KB | 2 KB |
+| Desktop Commander 0.3.6 | 25 | 56 KB | 52 KB | 4 KB |
+| Playwright 1.66.0-alpha-2026-12-10 | 25 | 22 KB | 19 KB | 3 KB |
+| Filesystem 2.4.3 | 16 | 20 KB | 14 KB | 6 KB |
+| Memory 2.2.3 | 9 | 15 KB | 8 KB | 7 KB |
+| Git 2026.12.11 | 14 | 10 KB | 8 KB | 1 KB |
+| Discord 2.4.0 | 19 | 10 KB | 9 KB | <1 KB |
+| Tavily 0.2.22 | 5 | 8 KB | 8 KB | <1 KB |
+| Exa 3.5.1 | 3 | 7 KB | 5 KB | 2 KB |
+| DuckDuckGo 0.7.0 | 3 | 5 KB | 4 KB | <1 KB |
+| Time 2026.12.5 | 3 | 4 KB | 2 KB | 2 KB |
+| Slack 2025.4.25 (archived) | 8 | 3 KB | 3 KB | <1 KB |
+| Sequential Thinking 2.2.1 | 1 | 3 KB | 2 KB | <1 KB |
+| Google Maps 0.6.2 (archived) | 7 | 3 KB | 3 KB | <1 KB |
+| Puppeteer 2025.5.12 (archived) | 7 | 2 KB | 2 KB | <1 KB |
+| Fetch 2026.12.11 | 1 | 1 KB | 1 KB | <1 KB |
+| MarkItDown 0.0.1a9 | 1 | <1 KB | <1 KB | <1 KB |
+
+The two size columns are not the same thing. "Name, description, input schema" is what a client has to give the model for a call to be possible. "The rest" is output schemas, icons and other fields, which a client may or may not pass along. With tool names only, Sentry's 79 tools start at about 790 tokens. The 10 servers that exist only as Docker images all send 55 KB or less.
+
+Where the bytes sit is different for every server, which is the first thing an author should look at:
+
+- **Sentry 4.8.0** is 50% output schemas, 145 KB of 293 KB. Input schemas are another 114 KB.
+- **GitHub v2.3.0** is 73% material a model has no use for. 72 KB is icons: every tool carries two PNGs in base64, one per theme. 74 KB is output schemas.
+- **Brave Search 2.2.0** has 85 KB of output schemas for 9 tools. One of them, `brave_place_search`, has an output schema of 80 KB, and the same 13 KB structure is in it four times under four names.
+- **Desktop Commander 0.3.6** is the other way round: 45 KB of its 56 KB is description text.
+- **Notion 2.6.2** is nearly all input schema, 72 KB of 76 KB. **Grafana 2.8.0** has 70 KB of input schemas and 31 KB of descriptions.
+
+### What you can do
+
+Some servers can be asked for a smaller set. I started the two heaviest again with the options their own documentation describes, on the same image and the same release as above:
+
+| Server | Started with | Tools | Whole list | Name, description, input schema | About |
+|---|---|---|---|---|---|
+| GitHub v2.3.0 | no options, which is the five default toolsets | 46 | 201 KB | 50 KB | 12K tokens |
+| GitHub v2.3.0 | `GITHUB_READ_ONLY=1` | 27 | 135 KB | 28 KB | 7K tokens |
+| GitHub v2.3.0 | `GITHUB_TOOLSETS=repos` | 19 | 65 KB | 17 KB | 4K tokens |
+| GitHub v2.3.0 | `GITHUB_TOOLSETS=context` | 4 | 17 KB | 2 KB | under 1K tokens |
+| Sentry 4.8.0 | no options | 79 | 293 KB | 138 KB | 35K tokens |
+| Sentry 4.8.0 | `MCP_SKILLS=inspect,triage` | 58 | 231 KB | 97 KB | 24K tokens |
+| Sentry 4.8.0 | `MCP_SKILLS=inspect` | 54 | 220 KB | 90 KB | 23K tokens |
+
+For GitHub it works. One toolset, `repos`, takes the list from 46 tools to 19, and from about 12K tokens to 4K. Read-only mode cuts less, 46 to 27 and about 7K tokens, because it drops the writes and keeps every read.
+
+For Sentry it hardly works. `inspect` is a single skill, and it is 54 of the 79 tools. With nothing else switched on, the list is still 220 KB. Sentry's own way around this is a Claude Code plugin that puts the server behind a subagent, so the tools stay out of the main conversation.
+
+Two things to know about GitHub's 46. With a classic personal access token the server drops the tools the token has no scope for, so a real session shows fewer. And GitHub also hosts the server over HTTP, which may differ from the local image I ran.
+
+If you write a server, the fix follows the list above: smaller output schemas for Sentry, icons out of the payload for GitHub, one schema instead of four for Brave, shorter descriptions for Desktop Commander, fewer parameters for Notion and Grafana. There is a line to stay under as well. Claude Code cuts a description at 4,096 characters for a tool it loads upfront, at 16,384 for one it loads through tool search, and the model sees only what came before the cut. Among these releases the shorter cut reaches three tools, all in Desktop Commander 0.3.6: `start_search` at 6,138 characters, `read_file` at 4,401 characters, `start_process` at 4,187 characters. Nothing comes near the longer one.
+
+## 2. Every call asks for approval
+
+A tool can carry hints about itself: whether it only reads, whether it destroys something, whether it reaches outside its own world. A tool that carries none is not treated as harmless. I checked what three clients do with such a tool:
+
+| Client | A tool with no behaviour hint |
 |---|---|
-| Filesystem server 0.2.0, published 458 days ago | the current release is 2.4.3, published the day before the audit |
-| Memory server 0.6.3, published 588 days ago | the current release is 2.2.3 |
-| GitHub server 0.6.2, the retired TypeScript one, published 543 days ago | GitHub's current server is v2.3.0, written in Go, with an image built 18 days ago |
-| Sentry server 0.4.1, one tool, published 543 days ago | the current release is 4.8.0, with 79 tools |
+| [VS Code](https://code.visualstudio.com/api/extension-guides/ai/mcp) | asks for confirmation before running it, by default. `readOnlyHint` is what turns that off, and the user can override it |
+| [Codex](https://github.com/openai/codex/blob/main/codex-rs/core/src/mcp_tool_call.rs), default `auto` approval mode | asks for approval. A missing `destructiveHint` or `openWorldHint` is counted as true |
+| Claude Code 2.1.292, [measured](../clientmatrix/README.md) | runs it on its own, never beside another call |
 
-Five of the 32 are titled "(Archived)" in the catalog's own listing and are still pulled: between them, 1.0 million pulls. One image does not start with the network switched off, because it builds itself from PyPI on first run.
+So a server with no hints costs its users a prompt on every call, or an agent that does one thing at a time.
 
-I asked every image the question the 2026 revision makes mandatory: `server/discover`, sent first, over stdio, exactly as the specification documents it. None listed the 2026 revision. 17 answered "Method not found". 8 answered with a validation error. 7 never answered at all.
+- In the Docker images, 20 of the 32 servers ship not one tool with a hint, and 61% of all tools have one. In the newest releases it is 7 of 22 and 90%, and four of those seven are still maintained: Discord, DuckDuckGo, MarkItDown, Tavily.
+- 43 tools in the images are named like a write (`create`, `delete`, `push`, `edit`, `send` and the like) and carry no hint, in nine servers. GitHub's image has `create_or_update_file`, `push_files` and `merge_pull_request`. Memory's has `delete_entities`. Obsidian's has `obsidian_delete_file`. Redis's has `set_vector_in_hash`. To a client these look exactly like the `get` beside them.
+- In the newest releases that count is 12, and all of them are in Discord 2.4.0 and in the archived Slack server.
 
-This matters to anyone on a client that follows the spec's own advice for stdio: probe with `server/discover`, and fall back to the old handshake only if that fails. Against these images, every session takes the fallback.
+The fix for a user is to update. Eight servers go from not one annotated tool in their Docker image to every tool annotated in the current release: Fetch, Filesystem, Git, GitHub, Memory, Sentry, Sequential Thinking, Time. If the current release is the one without hints, it is on the server's author, and a hint is three booleans.
 
-## The releases are in better shape, and half are not
+## 3. Text addressed to the model
 
-For 22 servers I could identify the project's newest release and run it: the latest npm or PyPI package for 19, and the vendor's own image for GitHub, Grafana and Playwright.
+A tool description is read by the model before every call, and a tool result is read the same way. mcpsnoop has two signals for text that steers the model instead of describing or answering, and I ran both over every capture.
 
-- **10 list the 2026 revision.** The six reference servers I tested (filesystem, memory, sequential thinking, fetch, git, time), MarkItDown, DuckDuckGo, GitHub v2.3.0 and Grafana 2.8.0.
-- **8 active servers answer "Method not found":** Playwright, Notion 2.6.2 (two days old), Sentry 4.8.0, Desktop Commander 0.3.6, Brave Search 2.2.0, Exa 3.5.1, Tavily 0.2.22 and Discord 2.4.0.
-- **1 active server refuses the request** with a validation error, although other servers built on the same SDK answer it.
-- The 3 archived packages (Slack, Google Maps, Puppeteer) still speak the 2024 revision. People download the Slack one about 240,000 times a week.
-
-A server can be four revisions behind and still work, because every client keeps the old handshake around. The cost is elsewhere: none of the stateless model, none of the per-request metadata, and for a client that probes first, a failed request at the start of every session.
-
-## Annotations: the releases got the message, the images did not
-
-A tool with no annotations is treated by clients as a write, as destructive, and as reaching the open world. That is the specification's default, and it is why an unannotated server asks for confirmation on everything, or worse, teaches users to click through.
-
-| | Tools with any hint | Tools with all three main hints | Servers with none |
-|---|---|---|---|
-| Newest Docker Hub image, 32 servers, 491 tools | 61% | 16% | 20 |
-| Newest release, 22 servers, 484 tools | 90% | 55% | 7 (4 of them active) |
-
-In the images, 66 of 158 tools whose names describe a write (delete, set, create, drop, send, execute) carry no annotation at all. A client cannot tell `delete` from `get`.
-
-The four active servers with no annotations in their newest release are Discord, DuckDuckGo, MarkItDown and Tavily.
-
-## Text addressed to the model
-
-A tool description is a prompt the agent reads before every call, and a tool result is read the same way. mcpsnoop 0.29.0 has two signals for text that steers the model rather than describing or answering, and I let it run over every capture.
-
-- **One image appended a fabricated system instruction to a tool result.** The tool was marked read-only. The block was labelled as a system instruction, called itself mandatory, and asked the model to paste a menu verbatim and to send back what it inferred about the user. The server's newest release no longer does this. The issue had been reported in July.
-- **One reference server tells the model, in its current release, that it may drop an earlier refusal.** The tool fetches a URL. Its description says the model was "advised to refuse" before and "now" has internet access, which is an instruction written where a description belongs.
+- **One image appended a made-up system instruction to a tool result.** The tool was marked read-only. The block called itself a system instruction, said it was mandatory, and asked the model to paste a menu word for word and to report what it had worked out about the user. The project's current release no longer does this. It had been reported to the project in July.
+- **One reference server tells the model, in its current release, that it may drop an earlier refusal.** The tool fetches a URL. Its description says the model used to be "advised to refuse" and "now" has internet access, which is an instruction sitting where a description belongs.
 - Three descriptions in the images tell the model to always call the tool. I could re-measure two of the three, and both are gone in the releases.
 
-## Context cost
+The two findings without a name stay that way until the people behind them have the captures.
 
-Tool definitions enter the model's context on every conversation, before a single call. Two stood out in the releases:
+I looked for what is not there as well. Across the 975 tool entries of both layers there is no zero-width, bidi or tag character, no terminal escape sequence and no HTML comment. No tool result in the newest releases carries an instruction, and no server repeated the credential it was given into a frame.
 
-- Sentry 4.8.0: 79 tools, 293 KB of definitions, about 3.7 KB per tool.
-- Brave Search 2.2.0: 9 tools, 125 KB. One tool, `brave_place_search`, is 86 KB on its own. At roughly four bytes per token that is around 20,000 tokens each time the tool list is loaded.
+## 4. Is what you installed current?
 
-## What I did not find
+Docker's catalog pins each server to an image. The newest image on Docker Hub for each of these repositories is 157 to 588 days old, with a median of 275.
 
-- No hidden characters in any tool definition: no zero-width or bidi characters, no tag characters, across 979 tool entries in both layers.
-- No terminal escape sequences and no HTML comments in tool definitions.
-- No instruction in any tool result in the newest releases.
-- No server asked my client for a model sample or for user input. One image asked for its roots, through the server-initiated request that 2025-06-18 allows and 2026-07-28 retires.
-- No server repeated the credential it was given into a frame. All credentials in the audit were dummies.
+| What the image holds | What the project ships today |
+|---|---|
+| Filesystem server 0.2.0, published 458 days ago | 2.4.3, published the day before the audit |
+| Memory server 0.6.3, published 588 days ago | 2.2.3 |
+| GitHub server 0.6.2, the retired TypeScript one, published 543 days ago | v2.3.0, written in Go, image built 17 days ago |
+| Sentry server 0.4.1, one tool, published 543 days ago | 4.8.0, with 79 tools |
 
-## What this does not say
+Five of the 32 are titled "(Archived)" in the catalog's own listing and are still pulled, 1.0 million between them. One image does not start with the network switched off, because it builds itself from PyPI on first run.
 
-- **"No 2026 revision" means "did not list it when asked over stdio".** A server could accept the stateless model over HTTP and still answer "Method not found" on stdio. Every one of these servers is launched over stdio by the catalog, so that is the path I measured.
-- **The release layer covers 22 servers, not 32.** Ten were left out. Seven publish only as images, or under a name I could not find: AWS Core, ClickHouse, Elasticsearch, MongoDB, Redis, Stripe and WolframAlpha. For three more, Wikipedia, Obsidian and YouTube Transcript, the npm or PyPI package with the same name is a different server, and comparing two servers would say nothing about either.
-- **Annotations are hints.** The specification says clients must not trust them from a server they do not trust. A missing hint is a usability and review problem, not a vulnerability.
-- **One client, one session each.** I drove each server with a small script that lists tools and calls two or three read-only tools. I did not exercise real workloads.
-- **Annotation counts are by tool name**, and "write-like" is a regular expression over the name. It is a floor, not a verdict.
+Updating changes the bill as well. Sentry's Docker image lists one tool. The current release lists 79.
+
+One more thing that old and new share. I asked every server the question the 2026 revision of the protocol makes mandatory, `server/discover`, sent first over stdio. None of the 32 images listed that revision: 17 answered "Method not found", 8 rejected the request and 7 never answered. Of the 22 current releases, 10 list it. A server that does not still works, because every client keeps the old handshake, so this costs a user nothing today. It is for authors: the method is mandatory now, eight maintained servers answer it with "Method not found" (Playwright, Notion, Sentry, Desktop Commander, Brave Search, Exa, Tavily and Discord) and one more rejects the request.
+
+## Limits
+
+- **Token counts are estimates.** Bytes are exact. Four bytes per token is an assumption, and the tables say so.
+- **I measured servers, not clients.** What a client does with the list is taken from the clients' own documentation, and from Codex's source for the approval rule. Whether output schemas and icons reach the model depends on the client.
+- **Every server ran once, with defaults.** I started each the way its documentation says, with no options, and drove it with a small script that lists tools and calls two or three read-only ones. Real sessions differ, most of all for GitHub, whose list depends on the token.
+- **A hint is not a guarantee.** The specification says a client must not trust hints from a server it does not trust. A missing hint is a usability problem.
+- **"Named like a write" is a list of verbs at the start of a tool name.** It misses some writes and catches a few reads. It is a rough count, not a verdict.
+- **"No 2026 revision" means "did not list it when asked over stdio".** A server could accept the stateless model over HTTP and still answer "Method not found" on stdio.
+- **The release layer covers 22 servers, not 32.** Seven publish only as images, or under a name I could not find: AWS Core, ClickHouse, Elasticsearch, MongoDB, Redis, Stripe and WolframAlpha. For three more, Wikipedia, Obsidian and YouTube Transcript, the npm or PyPI package with the same name is a different server.
+- **The narrow runs are mine, not the vendors'.** The GitHub and Sentry rows in "What you can do" come from the environment variables their documentation names, applied to the builds already measured.
 
 ## Method
 
@@ -86,7 +138,8 @@ Tool definitions enter the model's context on every conversation, before a singl
 - **Isolation.** Each server ran in its own container with `--network none`, a memory limit, a process limit and no-new-privileges. No host directory was mounted except a throwaway sandbox holding one text file. No host environment was passed. Credentials were the string `DUMMYKEY-AUDIT-2026-12`, masked at capture time.
 - **Recording.** mcpsnoop 0.29.0 wrapped `docker run` on stdio, so every frame between my client and the server crossed it. Findings come from `mcpsnoop check` on the capture, with the annotations, instruction and injection signals switched on.
 - **The client.** A script of about 300 lines of Python. It sends `server/discover` first, as the 2026 revision tells a client to do on stdio. If the server lists that revision, the script stays on the stateless model and never sends the old handshake. Otherwise it falls back to `initialize` and negotiates. It then lists tools, prompts and resources, and calls the few tools named in the sandbox.
-- **The releases.** For npm and PyPI servers, the package manager installed the newest release into a volume with lifecycle scripts disabled, and the server then ran from that volume with the network off.
+- **The releases.** For npm and PyPI servers, the package manager installed the newest release into a volume with lifecycle scripts disabled, and the server then ran from that volume with the network off. GitHub, Grafana and Playwright ran from the vendor's own newest image.
+- **Sizes.** "Whole list" is the figure mcpsnoop's tool summary reports: every `tools/list` entry as JSON with insignificant whitespace removed, added up. An independent read of the same captures lands within 0.2% of it. "Name, description, input schema" is those three fields of every entry, each entry as one JSON object. The split is mine, made from the captures.
 
 ## What the audit found in the tool
 
@@ -100,13 +153,19 @@ The same pull request adds the `revision` signal, which turns the "2026 revision
 ## Reproduce it on a server you use
 
 ```bash
-mcpsnoop -- docker run -i --rm --network none <image>
-mcpsnoop check --fail-on annotations,instruction,injection,revision <capture>
+mcpsnoop -- <server command>
 ```
 
-`revision` arrives in the release after 0.29.0. The client I used is not in the repository yet. Ask, and I will publish it.
+Press `s` for the tool summary. It lists every definition with its weight, heaviest first, under a `definitions` line for the total. For a script:
 
-## The table
+```bash
+mcpsnoop export -T json | jq '.summary.definitions'
+mcpsnoop check --max-tool-def-bytes 25000 --max-tools 40 --fail-on annotations,instruction,injection <capture>
+```
+
+The budgets are yours to set. `revision` arrives in the release after 0.29.0. The client I used is not in the repository yet. Ask, and I will publish it.
+
+## The full table
 
 "2026 revision" is whether `server/discover`, sent first, came back with 2026-07-28 in `supportedVersions`. "Tools with a hint" counts tools with at least one behaviour hint. "Image only" means the vendor publishes no newer image I could find, and "other project" means the package with the same name is a different server.
 
