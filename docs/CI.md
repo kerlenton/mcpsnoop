@@ -428,8 +428,12 @@ runs over one log produce the same bytes.
 }
 ```
 
-`counts` holds one entry per signal, two of them shown here. A finding about an
-advertised tool also carries `tool` and `kind`, and one read from a named file
+`counts` holds one entry per signal, two of them shown here, each the number of
+findings the signal counted. For `drift` and `loosened` that is the number of
+tool definitions that changed, so a run that recorded its first baseline has 0
+for both and says so under `baseline`. Such a run still lists either signal under
+`failed` when it was selected, the way the text report fails it. A finding about
+an advertised tool also carries `tool` and `kind`, and one read from a named file
 names it under `file`. The shape is written down in
 [check-report.schema.json](check-report.schema.json), and a test holds the report
 to it. Fields are only ever added, so a reader ignores the ones it does not know,

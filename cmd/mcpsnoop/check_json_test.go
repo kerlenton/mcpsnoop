@@ -296,3 +296,61 @@ func collectSchemaProperties(node any, into map[string]bool) {
 		}
 	}
 }
+
+// TestCheckJSONSeparatesABaselineFromFindings. A first run records the tool
+// baseline and compares nothing, and the gate counts that as a failure for a
+// run that selected drift or loosened, since one that verified nothing must not
+// pass. A count of one would tell a reader of the report that a tool definition
+// moved when none did, so the state belongs to baseline and the counts stay at
+// what was found.
+func TestCheckJSONSeparatesABaselineFromFindings(t *testing.T) {
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	log := toolsListLog(t, `{"name":"search","inputSchema":{"type":"object"}}`)
+
+	_, out, _ := executeCheck(t, []string{"--format", "json", "-"}, log)
+	report := decodeCheckJSON(t, out)
+	session := report.Sessions[0]
+	if report.Outcome != "passed" || len(report.FailedSignals) != 0 || !session.Baseline.Created {
+		t.Fatalf("a default run must pass, fail nothing and say the baseline was recorded:\n%s", out)
+	}
+	if session.Counts["drift"] != 0 || session.Counts["loosened"] != 0 {
+		t.Fatalf("nothing was compared, so nothing changed, got drift=%d loosened=%d:\n%s",
+			session.Counts["drift"], session.Counts["loosened"], out)
+	}
+
+	for _, signal := range []string{"drift", "loosened"} {
+		// The run above left a baseline behind, so start from an empty state
+		// directory again, the way an ephemeral CI does on every run.
+		t.Setenv("MCPSNOOP_HOME", t.TempDir())
+		code, out, _ := executeCheck(t, []string{"--format", "json", "--fail-on", signal, "-"}, log)
+		if code != 1 {
+			t.Fatalf("exit = %d under --fail-on %s with no baseline to compare, want 1\n%s", code, signal, out)
+		}
+		report := decodeCheckJSON(t, out)
+		session := report.Sessions[0]
+		if report.Outcome != "failed" || strings.Join(report.FailedSignals, ",") != signal ||
+			strings.Join(session.Failed, ",") != signal || !session.Baseline.Created {
+			t.Fatalf("the run must fail on %s and name it, with the cause under baseline:\n%s", signal, out)
+		}
+		if session.Counts[signal] != 0 {
+			t.Fatalf("counts.%s = %d, want 0 since no tool definition changed:\n%s", signal, session.Counts[signal], out)
+		}
+		for _, finding := range session.Findings {
+			// An unverified baseline is a fact about the run and not a finding
+			// about the traffic, so it is not listed as one.
+			if finding.Signal == signal {
+				t.Fatalf("the report lists the unverified baseline as a %s finding: %+v", signal, finding)
+			}
+		}
+	}
+
+	// Once a baseline exists and the definitions are unchanged, the selected
+	// signal passes and the report says nothing moved.
+	dir := t.TempDir()
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	_, _, _ = executeCheck(t, []string{"--format", "json", "--baseline", dir, "-"}, log)
+	code, out, _ := executeCheck(t, []string{"--format", "json", "--fail-on", "drift,loosened", "--baseline", dir, "-"}, log)
+	if report := decodeCheckJSON(t, out); code != 0 || report.Sessions[0].Baseline.Created || report.Sessions[0].Counts["drift"] != 0 {
+		t.Fatalf("a compared baseline with no change must pass:\n%s", out)
+	}
+}
