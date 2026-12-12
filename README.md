@@ -124,6 +124,21 @@ restores the file, and removes the backup once no server is wrapped any more.
 Restart Claude Desktop after either, since MCP servers are launched once at
 startup.
 
+Claude Code, Cursor and GitHub Copilot take the same command with `--client`, and
+`--scope project` edits the config inside the project instead of the one in your
+home directory.
+
+```bash
+mcpsnoop wrap my-server --client claude-code   # ~/.claude.json
+mcpsnoop wrap my-server --client cursor        # ~/.cursor/mcp.json
+mcpsnoop wrap my-server --client copilot       # ~/.copilot/mcp-config.json
+mcpsnoop wrap my-server --client claude-code --scope project   # .mcp.json, run it from the project root
+```
+
+A project config is read on every machine that checks it out, so the entry there
+names `mcpsnoop` with no path and each machine has to find it on its own PATH.
+No backup is taken beside it, since version control holds the original.
+
 Then use your client as usual and open the UI.
 
 ```bash
@@ -206,7 +221,7 @@ completion and the install path for your OS.
 | `mcpsnoop stats` | fold every stored capture into one row per server and tool |
 | `mcpsnoop clients` | show what each MCP client actually did on the wire, by name and version |
 | `mcpsnoop prune` | delete saved session logs older than a cutoff |
-| `mcpsnoop wrap <server>` | route one of Claude Desktop's servers through mcpsnoop |
+| `mcpsnoop wrap <server>` | route one of a client's MCP servers through mcpsnoop: Claude Desktop by default, or Claude Code, Cursor or GitHub Copilot with `--client` |
 | `mcpsnoop unwrap <server>` | put that server's entry back the way it was |
 | `mcpsnoop remote <user@host>` | print the SSH tunnel command |
 | `mcpsnoop demo` | play a scripted session |

@@ -131,6 +131,59 @@ func TestClaudeDesktopConfigCreatesNothing(t *testing.T) {
 	}
 }
 
+// TestClientConfigsLiveUnderHomeAndCreateNothing. The configs that sit directly
+// under the home directory resolve through os.UserHomeDir, each at the spot its
+// client documents, and resolving one brings none of it into existence.
+func TestClientConfigsLiveUnderHomeAndCreateNothing(t *testing.T) {
+	root := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", root)
+	} else {
+		t.Setenv("HOME", root)
+	}
+	t.Setenv("COPILOT_HOME", "")
+
+	for name, tc := range map[string]struct {
+		fn       func() (string, error)
+		relative string
+	}{
+		"ClaudeCodeConfig": {ClaudeCodeConfig, ".claude.json"},
+		"CursorConfig":     {CursorConfig, filepath.Join(".cursor", "mcp.json")},
+		"CopilotConfig":    {CopilotConfig, filepath.Join(".copilot", "mcp-config.json")},
+	} {
+		got, err := tc.fn()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if want := filepath.Join(root, tc.relative); got != want {
+			t.Fatalf("%s() = %q, want %q", name, got, want)
+		}
+		for dir := filepath.Dir(got); len(dir) > len(root); dir = filepath.Dir(dir) {
+			if exists(dir) {
+				t.Fatalf("%s created %q", name, dir)
+			}
+		}
+		if exists(got) {
+			t.Fatalf("%s created %q", name, got)
+		}
+	}
+}
+
+// TestCopilotConfigFollowsCopilotHome. COPILOT_HOME moves the directory Copilot
+// keeps its configuration in, and the MCP config goes with it.
+func TestCopilotConfigFollowsCopilotHome(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("COPILOT_HOME", root)
+
+	got, err := CopilotConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, "mcp-config.json"); got != want {
+		t.Fatalf("CopilotConfig() = %q, want %q", got, want)
+	}
+}
+
 // setUserConfigDir points os.UserConfigDir at an empty directory and returns it,
 // through whichever variable the running platform actually consults.
 func setUserConfigDir(t *testing.T) string {
