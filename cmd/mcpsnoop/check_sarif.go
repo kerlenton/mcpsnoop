@@ -475,6 +475,10 @@ func checkSARIFSignalRule(signal checkSignal) (name, short, full, help string) {
 		return "DescriptionInstructs", "A tool description tells the model how to behave",
 			"An advertised tool's description says what the model should do rather than what the tool does, such as always calling the tool, never refusing, or disregarding its own guidelines. Guidance about calling a tool is legitimate and only a narrow set of phrases is recognised, which is why it is not in the default gate.",
 			"The result names the tool and the phrase. A description is a prompt the agent obeys, so one that steers the model changes how every tool on that server gets used. If the wording is guidance about calling the tool, describe what the tool does instead. If it is not, the server is steering the model and the description is what to change."
+	case checkRevision:
+		return "NoCurrentRevision", "The server did not list the current protocol revision",
+			"The client asked the server to discover itself, which the 2026-07-28 revision makes mandatory, and the answer did not list that revision: the method was not found, the request was refused, or the server named only older ones. The server still works with clients that keep the older handshake, and a capture that never asked gets no verdict.",
+			"The result says which of the three happened, and the frame that says it. A server on an SDK release older than 2026-07-28 needs the SDK update, and one that answers Method not found on purpose serves only the older revisions. Either way a client that probes first falls back on every session."
 	case checkDeadline:
 		return "CallPastClientLimit", "A call ran past a wait its client applies",
 			"An answered call took longer than its client waits by default: a server that took more than 30 seconds to start for Claude Code, or any request to an HTTP server that took more than 60 seconds. Every wait is a default the user can change, and only a client whose documented limits are known gets a verdict.",
