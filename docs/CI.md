@@ -227,6 +227,26 @@ directory, and `session` takes the directory. `npx` runs whichever mcpsnoop is
 newest, so pin it as `mcpsnoop@<version>` the way you pin the action, and
 `mcpsnoop http --trace-file` does the same for a server you reach over HTTP.
 
+### A verdict from the same run
+
+A script, or an agent that drives the server itself, does not need a second
+command. `--check` on a wrapped command runs the check on the session as soon
+as the server exits, and the process exits with the check's code: 0 when it
+passed, 1 when a gated signal failed, 2 when the check could not run. A server
+that exits non-zero is the finding, so the check is skipped and the server's
+code is the exit code.
+
+```bash
+printf '%s\n' "$INITIALIZE" "$INITIALIZED" "$TOOLS_LIST" \
+  | mcpsnoop --check --report report.json --format json --fail-on annotations,instruction -- node dist/index.js
+```
+
+`--fail-on` and `--format` are the check's own, and the default gate is the
+check's default. The report goes to the file `--report` names, or to stderr
+without it. Stdout stays the server's frames, and stderr carries the server's
+own stderr beside the report, so a script that reads JSON, JUnit or SARIF names
+a file.
+
 A model decides what to call, so no two runs are the same. `--expect-tool`
 turns an agent that never called the tool into a failure rather than a clean
 pass over nothing, and the protocol signals hold whatever the model chose.
