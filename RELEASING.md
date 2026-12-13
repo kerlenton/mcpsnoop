@@ -14,8 +14,8 @@ git push origin vX.Y.Z
 
 The bump comes first so that the tagged tree documents the release it is. It
 rewrites the versions a reader is meant to copy, which is the `uses:` lines in
-the README, the example in `action.yml` and the `version` of the Claude Code
-plugin manifest, and prints what it changed. Between
+the README and in the skill, the example in `action.yml` and the `version` of
+the Claude Code plugin manifest, and prints what it changed. Between
 that push and the tag, `main` names a release that does not exist yet, which
 lasts a minute and breaks nothing.
 
