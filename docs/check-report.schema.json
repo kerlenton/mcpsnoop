@@ -44,12 +44,12 @@
           "type": "string"
         },
         "failed": {
-          "description": "The signals this session failed, which are the ones named in --fail-on with a non-zero count.",
+          "description": "The signals this session failed, in the order the text report counts them. A signal named in --fail-on is here when it found something, and drift and loosened are here also when the baseline could not be compared, which is what baseline says.",
           "type": "array",
           "items": { "type": "string" }
         },
         "counts": {
-          "description": "One entry per signal, by name, whether or not it is gating. The names and values are the counts the text report prints.",
+          "description": "One entry per signal, by name, whether or not it is gating. Each is how many findings the signal counted in this session. For drift and loosened that is the number of tool definitions that changed, so a run that recorded its first baseline and compared nothing has 0 for both and says so under baseline.",
           "type": "object",
           "additionalProperties": { "type": "integer", "minimum": 0 }
         },

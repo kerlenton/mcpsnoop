@@ -34,6 +34,7 @@ var frameSignals = []struct {
 	{checkPending, "pending calls"},
 	{checkInjection, "text addressed to the model"},
 	{checkDeadline, "calls past a client's limit"},
+	{checkRevision, "servers on no revision as new as 2026-07-28"},
 }
 
 // frameFindings lists every frame a frame-level signal counted in one session,
@@ -53,6 +54,10 @@ func frameFindings(st *store.Store, sessionID string) []frameFinding {
 	for _, f := range deadlineFindings(st, sessionID) {
 		pastLimit[f.seq] = deadlineFindingText(f)
 	}
+	staleRevision := make(map[uint64]string)
+	for _, f := range revisionFindings(st, sessionID) {
+		staleRevision[f.seq] = f.text
+	}
 	pending := make(map[string]bool)
 	for _, event := range st.Timeline(sessionID) {
 		if text, ok := addressed[event.Seq]; ok {
@@ -60,6 +65,9 @@ func frameFindings(st *store.Store, sessionID string) []frameFinding {
 		}
 		if text, ok := pastLimit[event.Seq]; ok {
 			add(checkDeadline, event.Seq, text)
+		}
+		if text, ok := staleRevision[event.Seq]; ok {
+			add(checkRevision, event.Seq, text)
 		}
 		if event.Errored {
 			// Keyed off the frames the store counted the errors on, so the report
@@ -71,7 +79,12 @@ func frameFindings(st *store.Store, sessionID string) []frameFinding {
 			add(checkError, event.Seq, errorFinding(event))
 		}
 		if event.Kind == store.EventInvalid {
-			add(checkInvalid, event.Seq, "frame on the protocol channel is not valid JSON-RPC")
+			if event.HTTP2Switch {
+				// The store writes the sentence, so the report and the stream read alike.
+				add(checkInvalid, event.Seq, event.Observation)
+			} else {
+				add(checkInvalid, event.Seq, "frame on the protocol channel is not valid JSON-RPC")
+			}
 		}
 		if event.Warning != "" {
 			add(checkWarn, event.Seq, event.Warning)

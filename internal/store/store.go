@@ -249,6 +249,10 @@ type call struct {
 	retryAfterCancel bool
 }
 
+// HTTP2SwitchObservation is written on the frame where the client switched a
+// stdio connection to HTTP/2. The stream and the reports read the same sentence.
+const HTTP2SwitchObservation = "the client switched the connection to HTTP/2 here, the framing of MCP revision 2027-03-30; mcpsnoop forwards it but does not decode it, so the capture ends at this frame"
+
 // event is the mutable internal timeline entry.
 type event struct {
 	seq                uint64
@@ -274,6 +278,7 @@ type event struct {
 	truncated          bool   // the observed copy was capped at the frame-size limit
 	outputMismatch     bool   // a tool result breaks its own outputSchema (structured flag for warning)
 	abandoned          bool   // the client left the exchange before its answer came back
+	http2Switch        bool   // the client switched a stdio connection to HTTP/2 here, and nothing after it was decoded
 	deprecated         string // a deprecated MCP feature was used (structured, not a protocol warning)
 	cacheHint          CacheHint
 	cacheStaleRefetch  string // client re-fetched inside a declared ttlMs window (structured, not a protocol warning)
@@ -410,7 +415,8 @@ type session struct {
 	subscriptions map[string]*subscription
 	// stateless records that this session was observed carrying at least one
 	// request declaring 2026-07-28 or later, which is what makes the rules that
-	// revision introduced applicable to the frames around it.
+	// revision introduced applicable to the frames around it. An initialize the
+	// server accepted settles it back, see legacyEra.
 	stateless bool
 	// handshakes holds every revision an initialize response settled on. A legacy
 	// request names no revision of its own, so this is how its rules are known,
@@ -575,6 +581,18 @@ func (s *Store) Ingest(e proxy.Envelope) EventView {
 			// traffic was correct in both directions.
 			sess.truncatedRequests++
 		}
+		s.appendEvent(sess, ev)
+		return ev.view(sess)
+	}
+
+	// The client switched the stdio connection to HTTP/2. The preface is on the
+	// protocol channel and is not JSON-RPC, so the gate counts it with the invalid
+	// frames: a capture that ends there cannot vouch for the session. The sentence
+	// is what tells a reader why one frame did.
+	if e.HTTP2Switch {
+		ev.kind = EventInvalid
+		ev.http2Switch = true
+		ev.observation = HTTP2SwitchObservation
 		s.appendEvent(sess, ev)
 		return ev.view(sess)
 	}
@@ -1088,7 +1106,9 @@ func (s *Store) Ingest(e proxy.Envelope) EventView {
 		if note := missingProtocolVersionWarning(msg.Params); note != "" {
 			ev.warning = appendWarning(ev.warning, note)
 		}
-		sess.stateless = true
+		if !sess.legacyEra() {
+			sess.stateless = true
+		}
 	}
 
 	if ev.transport == proxy.TransportHTTP && e.Direction == proxy.ClientToServer &&
@@ -1649,6 +1669,9 @@ func (sess *session) applyResponseSideEffects(c *call, msg proxy.RPCMessage, red
 	case "initialize":
 		sess.caps.applyResponse(msg.Result)
 		sess.noteHandshake(msg.Result)
+		if sess.legacyEra() {
+			sess.stateless = false
+		}
 	case "server/discover":
 		sess.caps.applyDiscover(msg.Result)
 	case "tools/list":
@@ -2014,6 +2037,7 @@ func (sess *session) applyToolsList(reqParams, result json.RawMessage, redacted 
 			Cost: ToolCost{
 				Name:             name,
 				Bytes:            compactJSONLen(rawTool),
+				ModelBytes:       modelFacingLen(rawTool),
 				DescriptionBytes: compactJSONLen(tool.Description),
 				SchemaBytes:      compactJSONLen(tool.InputSchema),
 				FindingKinds:     findingKinds(findings),
@@ -2065,6 +2089,36 @@ func compactJSONLen(raw json.RawMessage) int {
 	if json.Compact(&buf, raw) != nil {
 		return len(raw) // unparseable, fall back to the bytes as they arrived
 	}
+	return buf.Len()
+}
+
+// modelFacingLen is the tool as the clients measured for it hand it to the
+// model: name, description and inputSchema alone, as one compact JSON object.
+// Each value is compacted from the bytes the server sent, so a description
+// measured here is spelled the way it is in Bytes. An absent field adds
+// nothing, and a definition that cannot be read counts as a whole.
+func modelFacingLen(rawTool json.RawMessage) int {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(rawTool, &fields) != nil {
+		return compactJSONLen(rawTool)
+	}
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for _, key := range []string{"name", "description", "inputSchema"} {
+		value := bytes.TrimSpace(fields[key])
+		if len(value) == 0 || bytes.Equal(value, []byte("null")) {
+			continue
+		}
+		if buf.Len() > 1 {
+			buf.WriteByte(',')
+		}
+		buf.WriteString(strconv.Quote(key))
+		buf.WriteByte(':')
+		if json.Compact(&buf, value) != nil {
+			buf.Write(value)
+		}
+	}
+	buf.WriteByte('}')
 	return buf.Len()
 }
 
@@ -2522,6 +2576,23 @@ func (sess *session) noteHandshake(result json.RawMessage) {
 		sess.handshakes = make(map[string]struct{})
 	}
 	sess.handshakes[r.ProtocolVersion] = struct{}{}
+}
+
+// legacyEra reports whether an initialize the server accepted settled this pipe
+// on the handshake era.
+//
+// The specification tells a client that speaks both eras to send server/discover
+// first on stdio and to fall back to initialize when the server refuses it. The
+// probe declares 2026-07-28, so the session has carried the revision, but the
+// server declined it, and on the connection that follows a server-initiated
+// request is what 2025-11-25 and earlier ask for. Judging those frames by the
+// revision the server just refused warned on a conforming session, and the
+// warning fails a default check run. A later request may declare 2026-07-28
+// again, which the server refuses on a connection that has shaken hands, so
+// the era holds for the rest of the pipe.
+func (sess *session) legacyEra() bool {
+	version := sess.handshakeRevision()
+	return version != "" && !atLeastRevision(version, statelessFrom)
 }
 
 // handshakeRevision is the one revision every handshake in the session settled

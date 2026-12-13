@@ -1,0 +1,13 @@
+{
+  "name": "@mcpsnoop/opencode",
+  "version": "0.31.0",
+  "description": "OpenCode plugin that starts every local MCP server through mcpsnoop, so its traffic is recorded.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/kerlenton/mcpsnoop",
+  "keywords": ["opencode", "mcp", "mcpsnoop"]
+}

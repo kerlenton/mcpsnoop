@@ -12,6 +12,40 @@ tracing backend as OpenTelemetry spans.
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Marketplace](https://img.shields.io/badge/marketplace-mcpsnoop-blue?logo=github)](https://github.com/marketplace/actions/mcpsnoop)
 
+## For agents
+
+If you are an agent that has to debug, test or review an MCP server, install
+the skill and follow it:
+
+```bash
+npx skills add kerlenton/mcpsnoop
+```
+
+Or keep these lines in `AGENTS.md` or `CLAUDE.md`:
+
+```markdown
+When an MCP server misbehaves, or has to be checked, use mcpsnoop (`npx -y mcpsnoop`).
+Run `mcpsnoop --check -- <server command>`, piping the JSON-RPC requests into it.
+Exit code 1 means findings, printed at the end. Read the frames with
+`mcpsnoop export -T text`. Do not guess from logs.
+```
+
+In Claude Code the plugin brings the same skill:
+
+```bash
+claude plugin marketplace add kerlenton/mcpsnoop
+claude plugin install mcpsnoop@mcpsnoop
+```
+
+In OpenCode the plugin goes further and records every local MCP server on its
+own:
+
+```json
+{
+  "plugin": ["file:///Users/you/mcpsnoop/plugins/opencode/index.js"]
+}
+```
+
 <p align="center">
   <img src="docs/demo.gif" alt="mcpsnoop demo">
 </p>
@@ -40,7 +74,7 @@ permissions:
   contents: read
 
 steps:
-  - uses: kerlenton/mcpsnoop@v0.29.0
+  - uses: kerlenton/mcpsnoop@v0.31.0
     with:
       session: artifacts/session.jsonl
 ```
@@ -53,7 +87,7 @@ gets `target` with its endpoint, and a recording replays over either transport.
 
 ```yaml
 steps:
-  - uses: kerlenton/mcpsnoop@v0.29.0
+  - uses: kerlenton/mcpsnoop@v0.31.0
     with:
       replay: tests/mcp/claude-code-session.jsonl
       server: node dist/index.js
@@ -139,6 +173,27 @@ A project config is read on every machine that checks it out, so the entry there
 names `mcpsnoop` with no path and each machine has to find it on its own PATH.
 No backup is taken beside it, since version control holds the original.
 
+## The OpenCode plugin
+
+In OpenCode nothing has to be edited. The plugin in
+[`plugins/opencode`](plugins/opencode) starts every local stdio MCP server of
+the configuration through mcpsnoop, so every session is recorded from the first
+one on, and `mcpsnoop` with no arguments lists them beside the sessions of every
+other client. One file, no dependencies, and it leaves a server alone that
+already starts with mcpsnoop.
+
+```json
+{
+  "plugin": ["file:///Users/you/mcpsnoop/plugins/opencode/index.js"]
+}
+```
+
+OpenCode takes a plugin from a local path or from npm, so until the plugin is
+published it needs a checkout. `MCPSNOOP_OPENCODE=off` leaves the servers as
+written for one run, and `MCPSNOOP_BIN` names the binary when it is not on PATH.
+Without mcpsnoop installed the servers start unwrapped and the plugin says so
+once, on stderr.
+
 Then use your client as usual and open the UI.
 
 ```bash
@@ -211,7 +266,7 @@ completion and the install path for your OS.
 | `mcpsnoop --metrics-listen <addr>` | run a headless hub and expose live Prometheus metrics |
 | `mcpsnoop http --target <url>` | proxy a streamable-HTTP server |
 | `mcpsnoop export` | render a session to json, html, text, har, or otlp |
-| `mcpsnoop check` | fail CI on errors, invalid frames, warnings such as a tool result breaking its own outputSchema, routing mismatches, hung calls, late results, calls that may have run twice, tool drift, annotations that loosened or say nothing, descriptions that steer the model, text in a result that addresses it, a call past what its client waits, or a latency or context budget |
+| `mcpsnoop check` | fail CI on errors, invalid frames, warnings such as a tool result breaking its own outputSchema, routing mismatches, hung calls, late results, calls that may have run twice, tool drift, annotations that loosened or say nothing, descriptions that steer the model, text in a result that addresses it, a call past what its client waits, a server behind the current protocol revision, or a latency or context budget |
 | `mcpsnoop baseline` | inspect, accept, or reset trusted tool definitions |
 | `mcpsnoop diff` | compare tools and calls across two captured sessions |
 | `mcpsnoop open` | open a saved session in the TUI |
@@ -277,7 +332,7 @@ permissions:
   contents: read
 
 steps:
-  - uses: kerlenton/mcpsnoop@v0.29.0
+  - uses: kerlenton/mcpsnoop@v0.31.0
     with:
       session: artifacts/session.jsonl
 ```

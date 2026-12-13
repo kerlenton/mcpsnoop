@@ -206,7 +206,7 @@ type sarifBuilder struct {
 // over the same log produce byte-identical output.
 func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	sessionID := summary.sessionID
-	if why := summary.driftUnverified(); why != "" && b.selected[checkDrift] {
+	if why := summary.driftUnverified(); why != "" && summary.drift.BaselineError == "" && b.selected[checkDrift] {
 		// Only when the run asked to be gated on drift. A code-scanning alert is a
 		// thing somebody has to dismiss by hand, and it outlives the run that filed
 		// it; a first-seen baseline is the ordinary state of an ephemeral CI, so
@@ -214,6 +214,8 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 		// It is also a fact about the run rather than about the traffic, which is
 		// what a text summary is for. Where the gate does care, the level follows
 		// the gate, the way every other result here does.
+		//
+		// A baseline error is filed below instead, at the line of the tool list.
 		b.add(sessionID, sarifRuleID(checkDrift), b.level(checkDrift),
 			fmt.Sprintf("session %s: %s", sessionID, why),
 			"baseline-unverified", 0)
@@ -425,8 +427,8 @@ func checkSARIFSignalRule(signal checkSignal) (name, short, full, help string) {
 			"Open the frame the result points at and read what the server actually said, which the message carries verbatim. A run that exercises failure paths on purpose can drop error from --fail-on, or capture only the traffic under test."
 	case checkInvalid:
 		return "InvalidFrame", "A frame is not valid JSON-RPC",
-			"A frame on the protocol channel could not be parsed as JSON-RPC, which usually means something wrote to the transport that is not part of the protocol, or the stream is corrupted.",
-			"On stdio this is almost always a server logging to stdout, which the transport reserves for the protocol. Send that output to stderr instead. If the frame is JSON-RPC that mcpsnoop could not parse, the line the result points at is the whole evidence."
+			"A frame on the protocol channel could not be parsed as JSON-RPC, which usually means something wrote to the transport that is not part of the protocol, or the stream is corrupted. A client switching a stdio connection to HTTP/2 counts here as well, since the capture ends at that frame.",
+			"On stdio this is almost always a server logging to stdout, which the transport reserves for the protocol. Send that output to stderr instead. If the frame is JSON-RPC that mcpsnoop could not parse, the line the result points at is the whole evidence. Where the message says the client switched the connection to HTTP/2, the session itself is fine and the capture is what stopped."
 	case checkWarn:
 		return "ProtocolWarning", "A frame violates a protocol expectation",
 			"A frame breaks an expectation the MCP or JSON-RPC specification sets, such as reusing an id already in flight, answering one id twice, or replying with neither result nor error.",
@@ -475,6 +477,10 @@ func checkSARIFSignalRule(signal checkSignal) (name, short, full, help string) {
 		return "DescriptionInstructs", "A tool description tells the model how to behave",
 			"An advertised tool's description says what the model should do rather than what the tool does, such as always calling the tool, never refusing, or disregarding its own guidelines. Guidance about calling a tool is legitimate and only a narrow set of phrases is recognised, which is why it is not in the default gate.",
 			"The result names the tool and the phrase. A description is a prompt the agent obeys, so one that steers the model changes how every tool on that server gets used. If the wording is guidance about calling the tool, describe what the tool does instead. If it is not, the server is steering the model and the description is what to change."
+	case checkRevision:
+		return "NoCurrentRevision", "The server did not list the current protocol revision",
+			"The client asked the server to discover itself, which the 2026-07-28 revision makes mandatory, and the answer did not list that revision: the method was not found, the request was refused, or the server named only older ones. The server still works with clients that keep the older handshake, and a capture that never asked gets no verdict.",
+			"The result says which of the three happened, and the frame that says it. A server on an SDK release older than 2026-07-28 needs the SDK update, and one that answers Method not found on purpose serves only the older revisions. Either way a client that probes first falls back on every session."
 	case checkDeadline:
 		return "CallPastClientLimit", "A call ran past a wait its client applies",
 			"An answered call took longer than its client waits by default: a server that took more than 30 seconds to start for Claude Code, or any request to an HTTP server that took more than 60 seconds. Every wait is a default the user can change, and only a client whose documented limits are known gets a verdict.",

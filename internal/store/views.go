@@ -114,6 +114,11 @@ type EventView struct {
 	// Abandoned is true on the transport event recorded when the client left an
 	// HTTP exchange before the answer to its request came back.
 	Abandoned bool
+	// HTTP2Switch is true on the invalid frame recorded where the client switched
+	// a stdio connection to HTTP/2. Nothing after it was decoded, so it is the
+	// last frame of either direction on the protocol channel, and Observation
+	// says so.
+	HTTP2Switch bool
 	// Deprecated carries a heads-up when a frame uses a feature deprecated in the
 	// 2026-07-28 MCP release. It is structured like Truncated and never fails check.
 	Deprecated string
@@ -241,6 +246,14 @@ type ToolCost struct {
 	// reading the gap as a bug.
 	DescriptionBytes int
 	SchemaBytes      int
+	// ModelBytes is the same definition reduced to the three fields a client
+	// hands the model: name, description and inputSchema, compacted as one
+	// JSON object on the basis of Bytes. Output schemas, icons, titles,
+	// annotations and _meta are left out, because the four clients measured
+	// for this, Claude Code 2.1.346, Codex 0.177.3, Gemini CLI 0.73.0 and
+	// OpenCode 1.19.6, send none of them to the model. For a server that
+	// advertises nothing else it equals Bytes.
+	ModelBytes int
 	// FindingKinds lists the schema finding kinds detected on this tool, keyed
 	// structurally for export and check rather than by display text.
 	FindingKinds []SchemaFindingKind
@@ -249,14 +262,20 @@ type ToolCost struct {
 	AnnotationKinds []AnnotationFindingKind
 }
 
-// ToolListCost is the fixed context cost of a session's advertised tool list,
-// the price paid on every conversation with that server before a single call is
-// made. PerTool is sorted heaviest first, since the question a reader has is
-// which two or three tools account for most of it.
+// ToolListCost is the weight of a session's advertised tool list. Which part
+// of it reaches the model is the client's decision, so both halves are kept:
+// Bytes is everything the server sent, ModelBytes the part the clients
+// measured for it pass on. A client that keeps MCP tools back until the model
+// asks for one sends names alone at first, and then neither figure is what the
+// first request carries. PerTool is sorted heaviest first, since the question
+// a reader has is which two or three tools account for most of it.
 type ToolListCost struct {
-	Tools   int
-	Bytes   int
-	PerTool []ToolCost
+	Tools int
+	Bytes int
+	// ModelBytes sums ToolCost.ModelBytes and follows Complete exactly as
+	// Bytes does.
+	ModelBytes int
+	PerTool    []ToolCost
 	// Complete is false while tools/list is still paginating, or never finished.
 	// Bytes then covers only the pages seen, which makes it a floor rather than
 	// the total, and it must not be presented as one.
@@ -496,6 +515,7 @@ func (e *event) view(sess *session) EventView {
 		Truncated:          e.truncated,
 		OutputMismatch:     e.outputMismatch,
 		Abandoned:          e.abandoned,
+		HTTP2Switch:        e.http2Switch,
 		Deprecated:         e.deprecated,
 		CacheHint:          e.cacheHint,
 		CacheStaleRefetch:  e.cacheStaleRefetch,
@@ -638,6 +658,7 @@ func (s *Store) ToolCosts(sessionID string) (ToolListCost, bool) {
 	for _, name := range sess.advertisedTools {
 		definition := sess.toolDefinitions[name]
 		cost.Bytes += definition.Cost.Bytes
+		cost.ModelBytes += definition.Cost.ModelBytes
 		cost.PerTool = append(cost.PerTool, cloneToolCost(definition.Cost))
 	}
 	// Heaviest first, then by name for a stable order among equals. Alphabetical

@@ -95,7 +95,7 @@ func buildCheckJSON(log checkLog, summaries []checkSummary, selected map[checkSi
 			session.Baseline.Unverified = append(session.Baseline.Unverified, string(kind))
 		}
 		for _, signal := range checkSignalOrder {
-			session.Counts[string(signal)] = summary.count(signal)
+			session.Counts[string(signal)] = observed(summary, signal)
 		}
 		for _, name := range summary.failed(selected) {
 			session.Failed = append(session.Failed, name)
@@ -159,6 +159,21 @@ func checkJSONFindings(st *store.Store, summary checkSummary) []checkJSONFinding
 		})
 	}
 	return findings
+}
+
+// observed counts what a signal found. For two signals that is not what the
+// gate counts: drift and loosened count a baseline that could not be compared
+// as a failure, so that a run which verified nothing cannot pass. A report
+// says that under baseline, and counts one only for a tool definition that
+// moved, since a reader of the count has no gate to consult.
+func observed(summary checkSummary, signal checkSignal) int {
+	switch signal {
+	case checkDrift:
+		return summary.drift.Count()
+	case checkLoosened:
+		return len(summary.drift.LoosenedNames())
+	}
+	return summary.count(signal)
 }
 
 // assertionsFailed reports whether any session broke an assertion.

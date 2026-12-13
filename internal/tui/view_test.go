@@ -238,6 +238,24 @@ func TestErrCellSeparatesTheTwoKindsOfFailure(t *testing.T) {
 	}
 }
 
+// TestStreamRowNamesTheHTTP2Switch. The frame where the client switched to
+// HTTP/2 is an invalid frame for the gate, and the stream row says what it is
+// rather than showing the preface as a line that was not JSON.
+func TestStreamRowNamesTheHTTP2Switch(t *testing.T) {
+	m := New(store.New())
+	c := m.streamCells(store.EventView{Kind: store.EventInvalid, HTTP2Switch: true, Text: "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", Observation: store.HTTP2SwitchObservation})
+	if c.dir != "!" || c.method != "http/2" || c.status != "bad" {
+		t.Fatalf("row = %q %q %q, want ! http/2 bad", c.dir, c.method, c.status)
+	}
+	if c.detail != store.HTTP2SwitchObservation {
+		t.Fatalf("detail = %q, want the observation", c.detail)
+	}
+	plain := m.streamCells(store.EventView{Kind: store.EventInvalid, Text: "Listening on port 3000"})
+	if plain.method != "invalid rpc" || plain.detail != "Listening on port 3000" {
+		t.Fatalf("an ordinary invalid row = %q %q", plain.method, plain.detail)
+	}
+}
+
 // TestSummarySortsABrokenServerAboveAToolReportingFailure is the behaviour the
 // split exists for. A search that legitimately finds nothing shared one error
 // count with a server returning -32603, and so sorted above it.

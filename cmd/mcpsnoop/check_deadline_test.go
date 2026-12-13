@@ -122,3 +122,32 @@ func TestCheckCountsCallsPastAClientsLimit(t *testing.T) {
 		t.Fatalf("deadline counts per session = %v, want only s2 and s3 at 1", counts)
 	}
 }
+
+// TestCheckJudgesASlowHTTPStartupByTheStartupLimitAlone. An initialize over
+// HTTP is past both of Claude Code's limits at 61s, but a request that starts a
+// server is judged by the startup limit alone, so it is one finding, not two.
+func TestCheckJudgesASlowHTTPStartupByTheStartupLimitAlone(t *testing.T) {
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	http := string(proxy.TransportHTTP)
+	log := encodeCheckLog(t,
+		timedEnvelope("s1", 1, 0, proxy.ClientToServer, http, limitsHandshake),
+		timedEnvelope("s1", 2, 61, proxy.ServerToClient, http, limitsAnswer),
+	)
+
+	_, jsonOut, _ := executeCheck(t, []string{"--format", "json", "-"}, log)
+	var report checkJSONReport
+	if err := json.Unmarshal([]byte(jsonOut), &report); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, jsonOut)
+	}
+	if len(report.Sessions) != 1 || report.Sessions[0].Counts["deadline"] != 1 {
+		t.Fatalf("deadline count for a slow HTTP initialize = %+v, want 1", report.Sessions)
+	}
+
+	_, stdout, _ := executeCheck(t, []string{"--fail-on", "deadline", "-"}, log)
+	if want := "initialize (id 1) took 1m1s; Claude Code gives a server 30s to start by default"; !strings.Contains(stdout, want) {
+		t.Fatalf("stdout missing %q:\n%s", want, stdout)
+	}
+	if strings.Contains(stdout, "each request to an HTTP server") {
+		t.Fatalf("initialize was also judged by the per-request limit:\n%s", stdout)
+	}
+}

@@ -95,23 +95,27 @@ release-prep:
 		printf 'TAG must be a full release tag such as v0.22.0, got "%s"\n' "$$MCPSNOOP_RELEASE_TAG" >&2; \
 		exit 1; \
 	}
-	@sed -i.bak -E "s|(kerlenton/mcpsnoop@)v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|g" README.md
+	@sed -i.bak -E "s|(kerlenton/mcpsnoop@)v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|g" README.md skills/mcpsnoop/SKILL.md
 	@sed -i.bak -E "s|(for example )v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|" action.yml
-	@rm -f README.md.bak action.yml.bak
+	@sed -i.bak -E "s|(\"version\": \")v?[0-9]+\.[0-9]+\.[0-9]+|\1$${MCPSNOOP_RELEASE_TAG#v}|" .claude-plugin/plugin.json plugins/opencode/package.json
+	@rm -f README.md.bak action.yml.bak .claude-plugin/plugin.json.bak skills/mcpsnoop/SKILL.md.bak plugins/opencode/package.json.bak
 	@bash action/tests/docs_test.sh
-	@git --no-pager diff --stat README.md action.yml
+	@git --no-pager diff --stat README.md action.yml .claude-plugin/plugin.json plugins/opencode/package.json skills/mcpsnoop/SKILL.md
 
 # The GitHub Action is shell, so the Go gate above cannot see it, and it is the
 # one part of this repository that runs on other people's machines. Its tests
 # drive the real scripts against a stand-in releases page and a stand-in binary,
 # so they need mcpsnoop built but no network. shellcheck is run when it is here,
-# since a contributor working on Go has no reason to have installed it.
+# and so are the tests of the OpenCode plugin, which is JavaScript, since a
+# contributor working on Go has no reason to have installed either.
 action-test: shellcheck-bin
 	@$(GO) build -o "$(CURDIR)/.action-bin/mcpsnoop" ./cmd/mcpsnoop
 	@"$(CURDIR)/.action-bin/shellcheck" action/*.sh action/tests/*.sh
 	@PATH="$(CURDIR)/.action-bin:$$PATH" bash action/tests/install_test.sh
 	@PATH="$(CURDIR)/.action-bin:$$PATH" bash action/tests/check_test.sh
 	@bash action/tests/docs_test.sh
+	@if command -v node >/dev/null 2>&1; then node --test plugins/opencode/index.test.mjs; \
+	else echo "skip: node is not installed, so the tests of the OpenCode plugin did not run"; fi
 	@rm -rf "$(CURDIR)/.action-bin"
 
 # Resolve a shellcheck of exactly SHELLCHECK_VERSION: the one already installed

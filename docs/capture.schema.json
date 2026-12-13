@@ -98,6 +98,10 @@
     },
     "trace_context": {
       "$ref": "#/$defs/traceContext"
+    },
+    "http2_switch": {
+      "description": "On a c2s envelope on stdio with no message, the client sent the HTTP/2 connection preface here, which starts the framing of the 2027-03-30 revision. text holds the preface. No envelope from either side follows it on the protocol channel.",
+      "type": "boolean"
     }
   },
   "allOf": [

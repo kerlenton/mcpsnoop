@@ -218,14 +218,43 @@ the other.
 mcpsnoop export -T json | jq '.summary.tools[] | {name, errors, protocol_errors, tool_errors}'
 ```
 
+## Tell a short capture from a switched connection
+
+A client that speaks the 2027-03-30 revision can turn a stdio connection into
+HTTP/2. It asks the server which revisions it speaks and, when the answer lists
+that one, sends the 24-byte HTTP/2 connection preface where the next JSON-RPC
+line was due. From there on both pipes carry HTTP/2 frames.
+
+mcpsnoop does not decode those yet. It forwards them, so the session goes on as
+if mcpsnoop were not there, and it stops recording. The stream shows one `http/2`
+row with the reason, the same sentence goes to stderr, and `check` fails on that
+frame as `invalid`. A capture is therefore never a few frames of a long session
+without saying so.
+
+A client that lets you pin the protocol revision records in full on any revision
+up to 2026-07-28.
+
 ## See what the server costs you in context
 
-Tool definitions enter the model's context on every conversation, and tool
-results on every call. The tool summary (`s`) measures both from the session
-you actually captured.
+Tool results enter the model's context on every call. Tool definitions are
+less simple: what a client hands the model for a tool is the client's decision.
+The tool summary (`s`) measures both from the session you actually captured,
+and it gives the definitions two figures.
 
-The `definitions` line is the fixed cost, what this server's `tools/list`
-weighs before a single call is made. The `DEF` column breaks that down per
+The `definitions` line is what this server's `tools/list` weighs before a
+single call is made. The first number is everything the server sent. The second
+is the part that becomes a tool definition for the model: the name, the
+description and the input schema, and nothing else. Claude Code 2.1.346, Codex
+0.177.3, Gemini CLI 0.73.0 and OpenCode 1.19.6, each run against a stand-in for
+the model API, pass those three fields on and none of the rest, so output
+schemas, icons, annotations, titles and `_meta` sit in the first number and not
+in the second. For GitHub's MCP server v2.3.0 that is 201 KB against 50 KB. A
+client that holds MCP tools back until the model asks for one, Claude Code by
+default and Codex with a search tool among them, sends names alone at first.
+For those the second number is what a tool costs once it is loaded, not what
+the first request carries.
+
+The `DEF` column breaks the first number down per
 tool and `RESULT` is what each tool's answers have cost so far. The table stays
 sorted by errors and latency, so scan `DEF` to find the expensive definitions.
 The export lists them heaviest first. A line under the table names the single
@@ -243,9 +272,10 @@ mcpsnoop export -T json | jq '.summary.definitions'
 
 The export carries the same figures, per tool and split into description and
 schema bytes, so a fat description and a fat schema stay separable and either
-can be tracked across captures. `mcpsnoop diff` tells you a description or
-schema changed between two sessions. The export is where the size of that
-change lives.
+can be tracked across captures. `model_bytes` is the second number of the
+`definitions` line, for the list and per tool. `mcpsnoop diff` tells you a
+description or schema changed between two sessions. The export is where the
+size of that change lives.
 
 **These are bytes, not tokens.** A token count depends on the model, so
 measuring one would mean shipping a tokeniser and picking whose. Bytes are

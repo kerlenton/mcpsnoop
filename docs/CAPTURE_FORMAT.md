@@ -88,6 +88,7 @@ in the order they appear on a line.
 | `auth_challenge` | string | 0.15.0 | That response's `WWW-Authenticate`, every challenge joined with `, ` |
 | `transport_headers` | object | 0.19.0 | The HTTP headers the transport specification makes rules about, described below |
 | `trace_context` | object | 0.28.0 | The W3C trace context headers of an HTTP request, described below |
+| `http2_switch` | boolean | 0.31.0 | On a `c2s` envelope on stdio with no message, the client sent the HTTP/2 connection preface here, which starts the framing of the 2027-03-30 revision. `text` holds the preface. No envelope from either side follows it on the protocol channel |
 
 Each entry of `mcp_param_headers` is an object.
 
@@ -162,6 +163,13 @@ Each line on the server's stdin and stdout is one envelope, and so is each line
 on its stderr. A JSON-RPC batch is one line and so one envelope, whose `raw` is
 the array.
 
+A client that speaks the 2027-03-30 revision can turn the connection into HTTP/2.
+It sends the 24-byte connection preface of RFC 9113 where a JSON-RPC line was
+due. mcpsnoop records that as one `c2s` envelope with `http2_switch` set and the
+preface in `text`, and nothing from either side after it. The frames still reach
+both sides. `check` reports the envelope as `invalid`, so that a gate does not
+pass a session of which it has only the start.
+
 ## On HTTP
 
 Only the body of a POST is recorded on the client side. A GET that opens a
@@ -215,6 +223,8 @@ has the rest.
 - When an HTTP connection opened or closed.
 - When the client or the server wrote a frame, as opposed to when mcpsnoop saw
   it.
+- Anything either side sent after a stdio connection switched to HTTP/2, which
+  is what the `http2_switch` envelope says happened.
 
 ## Examples
 

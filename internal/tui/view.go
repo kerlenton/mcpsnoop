@@ -805,6 +805,13 @@ func (m Model) streamCells(e store.EventView) streamCell {
 		}
 	case store.EventInvalid:
 		c.dir, c.method, c.status = "!", "invalid rpc", "bad"
+		if e.HTTP2Switch {
+			// The client switched the connection to HTTP/2, which reads as that and
+			// not as a line of the server's that was not JSON. The observation
+			// below is the whole row.
+			c.method = "http/2"
+			break
+		}
 		if len(e.Raw) > 0 {
 			c.detail = string(e.Raw)
 		} else {
@@ -2062,17 +2069,18 @@ func formatLatency(d time.Duration) string {
 	}
 }
 
-// definitionCostLine states the fixed half of the context bill: what this
-// server's tool list weighs before a single call is made. An unfinished
-// tools/list reports a floor and says so, since presenting a partial sum as the
-// total is the one way this number could mislead.
+// definitionCostLine states what this server's tool list weighs before a
+// single call is made: everything the server sent, and the part of it that the
+// clients measured for this hand to the model. An unfinished tools/list reports
+// a floor and says so, since presenting a partial sum as the total is the one
+// way these numbers could mislead.
 func (m Model) definitionCostLine(cost store.ToolListCost) string {
 	tools := "tools"
 	if cost.Tools == 1 {
 		tools = "tool"
 	}
 	value := fmt.Sprintf("%d %s · %s", cost.Tools, tools, formatBytesProse(int64(cost.Bytes)))
-	note := " of tool definitions, paid on every conversation"
+	note := fmt.Sprintf(" of tool definitions, %s of it name, description and input schema", formatBytesProse(int64(cost.ModelBytes)))
 	style := m.styles.neutral
 	if !cost.Complete {
 		value = fmt.Sprintf("%d %s · %s so far", cost.Tools, tools, formatBytesProse(int64(cost.Bytes)))

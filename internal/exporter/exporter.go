@@ -170,21 +170,31 @@ func (d DuplicateExport) call() store.DuplicateCall {
 		AfterCancel: d.AfterCancel, RanTwice: d.RanTwice}
 }
 
-// ToolListCostExport is the fixed context cost of the advertised tool list. All
-// figures are byte counts; mcpsnoop does not tokenise, so nothing here is or
-// implies a token count.
+// ToolListCostExport is the weight of the advertised tool list. Bytes is
+// everything the server sent. ModelBytes is the part the clients measured for
+// it pass on to the model: name, description and inputSchema, without output
+// schemas, icons, annotations, titles or _meta. Which half a reader wants is
+// the reader's question: what the server put on the wire, or what a client
+// gives a model that loads the tool. All figures are byte counts; mcpsnoop
+// does not tokenise, so nothing here is or implies a token count.
 type ToolListCostExport struct {
 	Tools int `json:"tools"`
 	Bytes int `json:"bytes"`
+	// ModelBytes sums the per_tool model_bytes.
+	ModelBytes int `json:"model_bytes"`
 	// Complete is false when tools/list never finished paginating, which makes
-	// Bytes a floor rather than the total.
+	// Bytes and ModelBytes floors rather than totals.
 	Complete bool             `json:"complete"`
 	PerTool  []ToolCostExport `json:"per_tool"`
 }
 
 type ToolCostExport struct {
-	Name             string   `json:"name"`
-	Bytes            int      `json:"bytes"`
+	Name string `json:"name"`
+	// Bytes is the whole definition with insignificant whitespace removed.
+	Bytes int `json:"bytes"`
+	// ModelBytes is the same definition with only name, description and
+	// inputSchema kept.
+	ModelBytes       int      `json:"model_bytes"`
 	DescriptionBytes int      `json:"description_bytes"`
 	SchemaBytes      int      `json:"schema_bytes"`
 	Findings         []string `json:"findings,omitempty"`
@@ -870,10 +880,11 @@ func exportToolSummary(summary store.SessionToolSummary) ToolSummaryExport {
 
 func exportToolListCost(cost store.ToolListCost) *ToolListCostExport {
 	out := &ToolListCostExport{
-		Tools:    cost.Tools,
-		Bytes:    cost.Bytes,
-		Complete: cost.Complete,
-		PerTool:  make([]ToolCostExport, 0, len(cost.PerTool)),
+		Tools:      cost.Tools,
+		Bytes:      cost.Bytes,
+		ModelBytes: cost.ModelBytes,
+		Complete:   cost.Complete,
+		PerTool:    make([]ToolCostExport, 0, len(cost.PerTool)),
 	}
 	for _, tool := range cost.PerTool {
 		findings := make([]string, 0, len(tool.FindingKinds))
@@ -887,6 +898,7 @@ func exportToolListCost(cost store.ToolListCost) *ToolListCostExport {
 		out.PerTool = append(out.PerTool, ToolCostExport{
 			Name:               tool.Name,
 			Bytes:              tool.Bytes,
+			ModelBytes:         tool.ModelBytes,
 			DescriptionBytes:   tool.DescriptionBytes,
 			SchemaBytes:        tool.SchemaBytes,
 			Findings:           findings,
