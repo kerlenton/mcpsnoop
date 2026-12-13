@@ -54,7 +54,9 @@ printf '%s\n' \
 - The server's stderr passes through to yours. The shim exits with the server's
   exit code, so a server that fails to start is visible right away.
 - The capture goes to `mcp.jsonl` in the current directory. Keep it out of git
-  unless the user wants it committed for CI.
+  unless the user wants it committed for CI. A trace file is appended to, so
+  name a new one for each run: `check` judges every session a file holds, and
+  `export` writes the first. `--check` always judges the session of its own run.
 
 ### The user's client has to be the one talking
 
@@ -126,7 +128,7 @@ gate is `error,invalid,warn`. Add signals with `--fail-on`, comma separated:
 | `revision` | the server does not list protocol revision 2026-07-28 |
 | `drift`, `loosened` | tool definitions differ from the recorded baseline, or an annotation claims less risk than before |
 | `deprecated`, `incomplete` | retired methods are still used, or frames are missing from the capture |
-| `deadline` | a call ran past its deadline |
+| `deadline` | a call ran past a wait its own client applies, or a server was slower to start than the client allows |
 
 Budgets, off unless set: `--max-tool-def-bytes`, `--max-tools`,
 `--max-tool-desc-bytes` for the tool list, `--max-duration`,
