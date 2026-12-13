@@ -37,6 +37,15 @@ claude plugin marketplace add kerlenton/mcpsnoop
 claude plugin install mcpsnoop@mcpsnoop
 ```
 
+In OpenCode the plugin goes further and records every local MCP server on its
+own:
+
+```json
+{
+  "plugin": ["file:///Users/you/mcpsnoop/plugins/opencode/index.js"]
+}
+```
+
 <p align="center">
   <img src="docs/demo.gif" alt="mcpsnoop demo">
 </p>
@@ -163,6 +172,27 @@ mcpsnoop wrap my-server --client claude-code --scope project   # .mcp.json, run 
 A project config is read on every machine that checks it out, so the entry there
 names `mcpsnoop` with no path and each machine has to find it on its own PATH.
 No backup is taken beside it, since version control holds the original.
+
+## The OpenCode plugin
+
+In OpenCode nothing has to be edited. The plugin in
+[`plugins/opencode`](plugins/opencode) starts every local stdio MCP server of
+the configuration through mcpsnoop, so every session is recorded from the first
+one on, and `mcpsnoop` with no arguments lists them beside the sessions of every
+other client. One file, no dependencies, and it leaves a server alone that
+already starts with mcpsnoop.
+
+```json
+{
+  "plugin": ["file:///Users/you/mcpsnoop/plugins/opencode/index.js"]
+}
+```
+
+OpenCode takes a plugin from a local path or from npm, so until the plugin is
+published it needs a checkout. `MCPSNOOP_OPENCODE=off` leaves the servers as
+written for one run, and `MCPSNOOP_BIN` names the binary when it is not on PATH.
+Without mcpsnoop installed the servers start unwrapped and the plugin says so
+once, on stderr.
 
 Then use your client as usual and open the UI.
 
