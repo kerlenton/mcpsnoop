@@ -163,7 +163,7 @@ mcpsnoop export -T json | jq '.summary.definitions'
 mcpsnoop check --max-tool-def-bytes 25000 --max-tools 40 --fail-on annotations,instruction,injection <capture>
 ```
 
-The budgets are yours to set. `revision` arrives in the release after 0.29.0. The client I used is not in the repository yet. Ask, and I will publish it.
+The budgets are yours to set. `revision` is in 0.31.0. So is `mcpsnoop --check -- <server command>`, which runs the check on the session it has just recorded, and a skill that teaches an agent the whole of this page's workflow: `npx skills add kerlenton/mcpsnoop`. The client I used for the audit is not in the repository yet. Ask, and I will publish it.
 
 ## The full table
 
