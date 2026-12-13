@@ -306,6 +306,11 @@ Repeated shim flags can live in a .mcpsnoop.toml file in the current directory.`
 				if historyLimit < 0 {
 					return errors.New("--history-limit must be non-negative")
 				}
+				// Said before the TUI opens, which would take the flags and say
+				// nothing about them.
+				if afterCheck || checkFormat != "" || failOn != "" || reportPath != "" {
+					return errors.New("--check, --format, --fail-on and --report need a wrapped command")
+				}
 				return codeOf(runHubFn(historyLimit, metricsListen))
 			}
 			if metricsListen != "" {

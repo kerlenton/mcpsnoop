@@ -147,6 +147,38 @@ func TestShimCheckFlagsNeedCheckAndATrace(t *testing.T) {
 	}
 }
 
+// TestCheckFlagsNeedAWrappedCommand. With no wrapped command the root command
+// opens the TUI, which would take --check and its flags and say nothing. An
+// agent that left the command out gets the reason instead of a terminal error.
+func TestCheckFlagsNeedAWrappedCommand(t *testing.T) {
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	orig := runHubFn
+	opened := false
+	runHubFn = func(int, string) int {
+		opened = true
+		return 0
+	}
+	defer func() { runHubFn = orig }()
+	for _, args := range [][]string{
+		{"--check"},
+		{"--format", "json"},
+		{"--fail-on", "error"},
+		{"--report", "report.json"},
+	} {
+		stderr := withStderr(t, func() {
+			if c := execute(args); c != 2 {
+				t.Errorf("execute(%v) = %d, want 2", args, c)
+			}
+		})
+		if !strings.Contains(stderr, "need a wrapped command") {
+			t.Errorf("execute(%v) said %q", args, stderr)
+		}
+	}
+	if opened {
+		t.Fatal("the TUI was opened although --check had no wrapped command")
+	}
+}
+
 func TestRunCheckOnLogReportsToStderrInJSON(t *testing.T) {
 	t.Setenv("MCPSNOOP_HOME", t.TempDir())
 	path := filepath.Join(t.TempDir(), "cap.jsonl")
