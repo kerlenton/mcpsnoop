@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // http2Frames stands in for what a client writes after the preface, an empty
@@ -20,6 +22,11 @@ const http2Frames = "\x00\x00\x00\x04\x00\x00\x00\x00\x00" +
 // got, what the sink was given and what went to stderr.
 func runStdio(t *testing.T, command []string, input string) (string, *captureSink, string) {
 	t.Helper()
+	return runStdioReader(t, command, strings.NewReader(input))
+}
+
+func runStdioReader(t *testing.T, command []string, in io.Reader) (string, *captureSink, string) {
+	t.Helper()
 	var out, errOut bytes.Buffer
 	sink := &captureSink{}
 	code, err := RunStdio(context.Background(), StdioConfig{
@@ -27,7 +34,7 @@ func runStdio(t *testing.T, command []string, input string) (string, *captureSin
 		Label:     "test",
 		SessionID: "http2",
 		Sink:      sink,
-		In:        strings.NewReader(input),
+		In:        in,
 		Out:       &out,
 		Err:       &errOut,
 	})
@@ -35,6 +42,26 @@ func runStdio(t *testing.T, command []string, input string) (string, *captureSin
 		t.Fatalf("RunStdio: code %d, %v", code, err)
 	}
 	return out.String(), sink, errOut.String()
+}
+
+// pacedReader hands out its parts one per read with a pause before each, the
+// way a peer writes in pieces.
+type pacedReader struct {
+	parts []string
+	gap   time.Duration
+	done  int
+}
+
+func (r *pacedReader) Read(p []byte) (int, error) {
+	if r.done == len(r.parts) {
+		return 0, io.EOF
+	}
+	if r.done > 0 {
+		time.Sleep(r.gap)
+	}
+	n := copy(p, r.parts[r.done])
+	r.done++
+	return n, nil
 }
 
 // TestStdioHTTP2PrefaceAtByteZero. A client that speaks only the 2027-03-30
@@ -107,18 +134,22 @@ func TestStdioHTTP2PrefaceAfterTheFirstRequest(t *testing.T) {
 	}
 }
 
-// TestStdioHTTP2SwitchKeepsTheServerSideForwarding. The server answers a
-// preface with frames of its own, written in pieces and spread out, and keeps
-// writing to stderr. Every piece passes and none is read as a line.
-func TestStdioHTTP2SwitchKeepsTheServerSideForwarding(t *testing.T) {
-	const script = `IFS= read -r line; printf '%s\n' "$line"; printf 'server: got it\n' >&2; ` +
-		`sleep 0.05; printf '\x00\x00\x00\x04\x00\x00\x00\x00\x00'; sleep 0.1; printf 'a\nb\xffc'; sleep 0.1; printf '\n'; cat`
+// TestStdioHTTP2SwitchKeepsBothSidesForwarding. After the switch the frames
+// arrive in pieces, spread out and with a line break inside them, on the way to
+// the server and so on the way back from one that echoes. Every piece passes as
+// it is, none is read as a line, and the server's stderr keeps flowing.
+func TestStdioHTTP2SwitchKeepsBothSidesForwarding(t *testing.T) {
 	probe := `{"jsonrpc":"2.0","id":1,"method":"server/discover"}` + "\n"
-	out, sink, errOut := runStdio(t, []string{"/bin/sh", "-c", script}, probe+http2Preface+http2Frames)
+	parts := []string{
+		probe + http2Preface,
+		http2Frames[:17],
+		"a\nb\xffc",
+		"\n" + http2Frames + "\n",
+	}
+	in := &pacedReader{parts: parts, gap: 80 * time.Millisecond}
+	out, sink, errOut := runStdioReader(t, []string{"/bin/sh", "-c", `printf 'server: got it\n' >&2; cat`}, in)
 
-	// The probe echoed, the server's frames in their pieces, and then what `cat`
-	// echoes of what the client sent after the probe.
-	want := probe + "\x00\x00\x00\x04\x00\x00\x00\x00\x00a\nb\xffc\n" + http2Preface + http2Frames
+	want := strings.Join(parts, "")
 	if out != want {
 		t.Fatalf("passthrough mismatch:\n got: %q\nwant: %q", out, want)
 	}
@@ -131,15 +162,15 @@ func TestStdioHTTP2SwitchKeepsTheServerSideForwarding(t *testing.T) {
 	if switches != 1 {
 		t.Fatalf("switch frames = %d, want 1", switches)
 	}
-	for _, e := range sink.byDir(ServerToClient) {
-		// The probe may have been echoed before the switch was seen. Nothing
-		// else from the server is a line.
-		if string(e.Raw) != strings.TrimSpace(probe) {
-			t.Fatalf("a frame from the server was read as a line: raw=%q text=%q", e.Raw, e.Text)
-		}
+	// The switch was seen before the probe reached the server, so nothing it
+	// sent back was read as a line.
+	if got := sink.byDir(ServerToClient); len(got) != 0 {
+		t.Fatalf("s2c frames = %d, want none: %+v", len(got), got)
 	}
-	if n := strings.Count(errOut, "server: got it"); n != 1 {
-		t.Fatalf("the server's stderr line reached stderr %d times, want once:\n%s", n, errOut)
+	for _, line := range []string{"server: got it", http2SwitchNotice} {
+		if n := strings.Count(errOut, line); n != 1 {
+			t.Fatalf("%q is on stderr %d times, want once:\n%s", line, n, errOut)
+		}
 	}
 }
 
