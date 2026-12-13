@@ -236,6 +236,10 @@ passed, 1 when a gated signal failed, 2 when the check could not run. A server
 that exits non-zero is the finding, so the check is skipped and the server's
 code is the exit code.
 
+The verdict is about that run's session alone. A `--trace-file` is appended to,
+so one that earlier runs used holds their sessions too, and those are not judged
+again.
+
 ```bash
 printf '%s\n' "$INITIALIZE" "$INITIALIZED" "$TOOLS_LIST" \
   | mcpsnoop --check --report report.json --format json --fail-on annotations,instruction -- node dist/index.js

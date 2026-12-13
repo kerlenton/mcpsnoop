@@ -93,7 +93,12 @@ type checkSummary struct {
 	baselineCreated bool
 }
 
-func newCheckCmd() *cobra.Command {
+func newCheckCmd() *cobra.Command { return newCheckCmdFor("") }
+
+// newCheckCmdFor is newCheckCmd that judges one session of whatever it loads
+// and refuses when the log does not hold it. The shim's --check names the
+// session it just recorded that way. An empty name judges every session.
+func newCheckCmdFor(onlySession string) *cobra.Command {
 	var failOn, formatFlag string
 	var baselineDir string
 	var assertions checkAssertions
@@ -128,6 +133,12 @@ func newCheckCmd() *cobra.Command {
 				// Sharing an exit code with a real finding lets a typo in a workflow
 				// read as a checked run, which is the one outcome a gate must never
 				// produce.
+				return exitCode(2)
+			}
+			if onlySession != "" && !keepCheckSession(sessionLog.store, onlySession) {
+				// 2 and not 0: a run whose session never reached the log has not been
+				// checked, and must not pass for having nothing to report.
+				fmt.Fprintf(cmd.ErrOrStderr(), "mcpsnoop check: the log holds no session %s\n", onlySession)
 				return exitCode(2)
 			}
 			st := sessionLog.store
@@ -451,6 +462,25 @@ func (l checkLog) fileOf(sessionID string) string {
 		return path
 	}
 	return l.path
+}
+
+// keepCheckSession drops every session but one from a loaded log, and says
+// whether the log held that one. A log that does not is left as it is, since
+// the caller refuses rather than judge something else.
+func keepCheckSession(st *store.Store, sessionID string) bool {
+	present := false
+	for _, h := range st.Sessions() {
+		present = present || h.ID == sessionID
+	}
+	if !present {
+		return false
+	}
+	for _, h := range st.Sessions() {
+		if h.ID != sessionID {
+			st.Delete(h.ID)
+		}
+	}
+	return true
 }
 
 // loadCheckSessions reads what a check run judges. One argument or none is the

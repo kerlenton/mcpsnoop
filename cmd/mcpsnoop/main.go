@@ -230,6 +230,11 @@ var (
 // beside the first could have replaced by then.
 var shimLogPath string
 
+// shimSessionID is the session the last shim run wrote. Its --check reads that
+// session and no other, since a --trace-file is appended to and may hold the
+// sessions of earlier runs.
+var shimSessionID string
+
 // exitCode carries a command's process exit code out through cobra's error
 // return so main can hand it to os.Exit unchanged.
 type exitCode int
@@ -330,7 +335,7 @@ Repeated shim flags can live in a .mcpsnoop.toml file in the current directory.`
 			if afterCheck && noTrace {
 				return errors.New("--check has nothing to read, tracing is off")
 			}
-			shimLogPath = ""
+			shimLogPath, shimSessionID = "", ""
 			code := runShimFn(args, label, traceFile, noTrace, redactConfig(redactSecrets, redactKeys, redactValues, redactPaths), trace)
 			if !afterCheck {
 				return codeOf(code)
@@ -342,7 +347,7 @@ Repeated shim flags can live in a .mcpsnoop.toml file in the current directory.`
 				fmt.Fprintf(os.Stderr, "mcpsnoop: server exited with code %d, check skipped\n", code)
 				return codeOf(code)
 			}
-			return codeOf(checkLogFn(shimLogPath, checkFormat, failOn, reportPath))
+			return codeOf(checkLogFn(shimLogPath, shimSessionID, checkFormat, failOn, reportPath))
 		},
 	}
 	flags := cmd.Flags()
@@ -734,16 +739,15 @@ func runShim(command []string, label, traceFile string, noTrace bool, redaction 
 	return code
 }
 
-// runCheckOnLog runs the check subcommand on one session log and returns its
-// exit code: 0 when the check passed, 1 when a gated signal failed, 2 when the
-// check could not run. An empty log path lets the check read the newest session.
+// runCheckOnLog runs the check subcommand on one session and returns its exit
+// code: 0 when the check passed, 1 when a gated signal failed, 2 when the check
+// could not run. An empty log path lets the check read the newest session, and
+// an empty session ID every session the log holds.
 //
-// Stdout of a shim is the server's stdout, carried through byte for byte for
-// whoever is playing the client, so the report never goes there. It goes to
-// the file --report names, or to stderr. Stderr carries the server's own stderr
-// as well, which is fine for the text report and not for JSON, so a script
-// reading the report in a machine format names a file.
-func runCheckOnLog(logPath, format, failOn, reportPath string) int {
+// A named session is the only one checked, and the check refuses when the log
+// does not hold it. A trace file is appended to, so it may hold the sessions of
+// earlier runs, and a verdict on those would be a verdict on runs that are over.
+func runCheckOnLog(logPath, sessionID, format, failOn, reportPath string) int {
 	var args []string
 	if logPath != "" {
 		args = append(args, logPath)
@@ -754,7 +758,7 @@ func runCheckOnLog(logPath, format, failOn, reportPath string) int {
 	if failOn != "" {
 		args = append(args, "--fail-on", failOn)
 	}
-	check := newCheckCmd()
+	check := newCheckCmdFor(sessionID)
 	check.SetArgs(args)
 	check.SilenceErrors = true
 	check.SilenceUsage = true
@@ -806,7 +810,7 @@ func traceSink(sessionID, traceFile string, noTrace bool, redaction proxy.Redact
 		sinks []proxy.Sink
 		file  proxy.DropCounter
 	)
-	shimLogPath = traceFile
+	shimLogPath, shimSessionID = traceFile, sessionID
 	if f, err := os.OpenFile(traceFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "mcpsnoop: cannot open trace file %q: %v (continuing without file trace)\n", traceFile, err)
 	} else {

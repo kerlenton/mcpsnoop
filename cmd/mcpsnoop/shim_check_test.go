@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +18,7 @@ import (
 func stubShimCheck(code int, gotPath, gotFormat, gotFailOn *string, ran *bool) func() {
 	origShim, origCheck := runShimFn, checkLogFn
 	runShimFn = func([]string, string, string, bool, proxy.RedactConfig, traceOptions) int { return code }
-	checkLogFn = func(logPath, format, failOn, reportPath string) int {
+	checkLogFn = func(logPath, sessionID, format, failOn, reportPath string) int {
 		*ran = true
 		*gotPath, *gotFormat, *gotFailOn = logPath, format, failOn
 		return 1
@@ -150,7 +152,7 @@ func TestRunCheckOnLogReportsToStderrInJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cap.jsonl")
 	writeCheckLog(t, path, checkErrorEnvelopes()...)
 	stdout, stderr := captureOut(t, func() {
-		if code := runCheckOnLog(path, "json", "", ""); code != 1 {
+		if code := runCheckOnLog(path, "", "json", "", ""); code != 1 {
 			t.Errorf("runCheckOnLog = %d, want 1 for two errors", code)
 		}
 	})
@@ -177,7 +179,7 @@ func TestRunCheckOnLogPassesACleanSession(t *testing.T) {
 		proxy.Envelope{SessionID: "s1", ServerLabel: "srv", Seq: 2, TS: time.Unix(2, 0), Direction: proxy.ServerToClient,
 			Raw: json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{}}`)})
 	stdout, stderr := captureOut(t, func() {
-		if code := runCheckOnLog(path, "", "", ""); code != 0 {
+		if code := runCheckOnLog(path, "", "", "", ""); code != 0 {
 			t.Errorf("runCheckOnLog = %d, want 0", code)
 		}
 	})
@@ -192,7 +194,7 @@ func TestRunCheckOnLogPassesACleanSession(t *testing.T) {
 func TestRunCheckOnLogNamesAMissingLog(t *testing.T) {
 	t.Setenv("MCPSNOOP_HOME", t.TempDir())
 	captureOut(t, func() {
-		if code := runCheckOnLog(filepath.Join(t.TempDir(), "nope.jsonl"), "", "", ""); code != 2 {
+		if code := runCheckOnLog(filepath.Join(t.TempDir(), "nope.jsonl"), "", "", "", ""); code != 2 {
 			t.Errorf("runCheckOnLog = %d, want 2 for a log that is not there", code)
 		}
 	})
@@ -217,7 +219,7 @@ func TestRunCheckOnLogWritesTheReportToTheFile(t *testing.T) {
 	writeCheckLog(t, path, checkErrorEnvelopes()...)
 	report := filepath.Join(t.TempDir(), "new", "report.json")
 	stdout, stderr := captureOut(t, func() {
-		if code := runCheckOnLog(path, "json", "", report); code != 1 {
+		if code := runCheckOnLog(path, "", "json", "", report); code != 1 {
 			t.Errorf("runCheckOnLog = %d, want 1", code)
 		}
 	})
@@ -247,7 +249,137 @@ func TestRunCheckOnLogRefusesAReportItCannotOpen(t *testing.T) {
 		return nil, os.ErrPermission
 	}
 	defer func() { reportFileFn = orig }()
-	if code := runCheckOnLog("", "", "", "report.json"); code != 2 {
+	if code := runCheckOnLog("", "", "", "", "report.json"); code != 2 {
 		t.Errorf("runCheckOnLog = %d, want 2", code)
+	}
+}
+
+// TestShimCheckJudgesTheSessionJustRecorded. A --trace-file is appended to, so
+// the second of two runs against the same file finds the first run's session in
+// it too. The verdict is about the run that just ended, or a session that
+// failed once keeps every later run red, however clean those are.
+func TestShimCheckJudgesTheSessionJustRecorded(t *testing.T) {
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "cap.jsonl")
+	var runs int
+	// A shim that records a session the way the real one does, through its own
+	// traceSink, and then says the server exited cleanly.
+	run := func(t *testing.T, envelopes func(sessionID string) []proxy.Envelope) (int, string) {
+		t.Helper()
+		runs++
+		sessionID := fmt.Sprintf("run-%d", runs)
+		orig := runShimFn
+		runShimFn = func([]string, string, string, bool, proxy.RedactConfig, traceOptions) int {
+			sink, _ := traceSink(sessionID, path, false, proxy.RedactConfig{}, traceOptions{})
+			for _, e := range envelopes(sessionID) {
+				sink.Emit(e)
+			}
+			_ = sink.Close()
+			return 0
+		}
+		defer func() { runShimFn = orig }()
+		var code int
+		_, stderr := captureOut(t, func() {
+			code = execute([]string{"--check", "--trace-file", path, "--fail-on", "error", "--", "server"})
+		})
+		return code, stderr
+	}
+	at := func(sessionID string, seq uint64, direction proxy.Direction, raw string) proxy.Envelope {
+		return proxy.Envelope{SessionID: sessionID, ServerLabel: "srv", Seq: seq, TS: time.Unix(int64(seq), 0), Direction: direction, Raw: json.RawMessage(raw)}
+	}
+	broken := func(id string) []proxy.Envelope {
+		return []proxy.Envelope{
+			at(id, 1, proxy.ClientToServer, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"missing"}}`),
+			at(id, 2, proxy.ServerToClient, `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"missing"}}`),
+		}
+	}
+	clean := func(id string) []proxy.Envelope {
+		return []proxy.Envelope{
+			at(id, 1, proxy.ClientToServer, `{"jsonrpc":"2.0","id":1,"method":"ping"}`),
+			at(id, 2, proxy.ServerToClient, `{"jsonrpc":"2.0","id":1,"result":{}}`),
+		}
+	}
+
+	if code, stderr := run(t, broken); code != 1 {
+		t.Fatalf("first run = %d, want 1 for a call that ended in an error:\n%s", code, stderr)
+	}
+	code, stderr := run(t, clean)
+	if code != 0 {
+		t.Fatalf("second run = %d, want 0 for a clean session, whatever the first run held:\n%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "session run-2:") || strings.Contains(stderr, "session run-1:") {
+		t.Fatalf("the report is not about the session just recorded:\n%s", stderr)
+	}
+}
+
+// TestShimCheckRefusesASessionThatNeverReachedTheLog. A run whose session did
+// not reach the trace file has not been checked, and exits 2 rather than
+// passing for having nothing to report.
+func TestShimCheckRefusesASessionThatNeverReachedTheLog(t *testing.T) {
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "cap.jsonl")
+	writeCheckLog(t, path, checkEnvelope(1, proxy.ClientToServer, `{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	orig := runShimFn
+	runShimFn = func([]string, string, string, bool, proxy.RedactConfig, traceOptions) int {
+		sink, _ := traceSink("gone", path, false, proxy.RedactConfig{}, traceOptions{})
+		_ = sink.Close()
+		return 0
+	}
+	defer func() { runShimFn = orig }()
+	var code int
+	_, stderr := captureOut(t, func() {
+		code = execute([]string{"--check", "--trace-file", path, "--", "server"})
+	})
+	if code != 2 || !strings.Contains(stderr, "mcpsnoop check: the log holds no session gone") {
+		t.Fatalf("execute = %d, stderr = %q, want 2 and the session named", code, stderr)
+	}
+}
+
+// TestRunCheckOnLogJudgesOneSessionOfALogThatHoldsSeveral. The same at the
+// level of the check itself, with the report in JSON, which a script reads.
+func TestRunCheckOnLogJudgesOneSessionOfALogThatHoldsSeveral(t *testing.T) {
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "cap.jsonl")
+	writeCheckLog(t, path, append([]proxy.Envelope{
+		{SessionID: "clean", ServerLabel: "srv", Seq: 1, TS: time.Unix(1, 0), Direction: proxy.ClientToServer, Raw: json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)},
+		{SessionID: "clean", ServerLabel: "srv", Seq: 2, TS: time.Unix(2, 0), Direction: proxy.ServerToClient, Raw: json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{}}`)},
+	}, checkErrorEnvelopes()...)...)
+
+	for name, tc := range map[string]struct {
+		sessionID string
+		want      int
+		sessions  []string
+	}{
+		"every session":       {sessionID: "", want: 1, sessions: []string{"clean", "s1"}},
+		"the clean one":       {sessionID: "clean", want: 0, sessions: []string{"clean"}},
+		"the one with errors": {sessionID: "s1", want: 1, sessions: []string{"s1"}},
+		"one the log lacks":   {sessionID: "s9", want: 2, sessions: nil},
+	} {
+		var code int
+		_, stderr := captureOut(t, func() {
+			code = runCheckOnLog(path, tc.sessionID, "json", "", "")
+		})
+		if code != tc.want {
+			t.Errorf("%s: runCheckOnLog = %d, want %d:\n%s", name, code, tc.want, stderr)
+		}
+		if tc.sessions == nil {
+			continue
+		}
+		var report struct {
+			Sessions []struct {
+				ID string `json:"id"`
+			} `json:"sessions"`
+		}
+		if err := json.Unmarshal([]byte(stderr), &report); err != nil {
+			t.Errorf("%s: stderr is not one JSON document: %v\n%s", name, err, stderr)
+			continue
+		}
+		var ids []string
+		for _, s := range report.Sessions {
+			ids = append(ids, s.ID)
+		}
+		if strings.Join(ids, ",") != strings.Join(tc.sessions, ",") {
+			t.Errorf("%s: the report holds sessions %q, want %q", name, ids, tc.sessions)
+		}
 	}
 }
