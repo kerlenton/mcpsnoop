@@ -1078,7 +1078,7 @@ waited and not how long the server needed.
 | Client | Waits | For | Where it is documented |
 |---|---|---|---|
 | Claude Code | 30s | a server to start, so `initialize` or `server/discover` | `MCP_TIMEOUT` in the [environment variables reference](https://code.claude.com/docs/en/env-vars), default 30000 ms |
-| Claude Code | 60s | each request to a server reached over HTTP, up to its first response byte. A stdio server has no per-request timer | [time limits on MCP tool calls](https://code.claude.com/docs/en/mcp#time-limits-on-mcp-tool-calls) |
+| Claude Code | 60s | each other request to a server reached over HTTP, up to its first response byte. A stdio server has no per-request timer | [time limits on MCP tool calls](https://code.claude.com/docs/en/mcp#time-limits-on-mcp-tool-calls) |
 
 Checked on 9 December 2026. Each is a default the user can raise, so a finding
 says what the client does out of the box. A tool call as a whole is not judged,

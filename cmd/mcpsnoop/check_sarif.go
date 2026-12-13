@@ -206,7 +206,7 @@ type sarifBuilder struct {
 // over the same log produce byte-identical output.
 func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 	sessionID := summary.sessionID
-	if why := summary.driftUnverified(); why != "" && b.selected[checkDrift] {
+	if why := summary.driftUnverified(); why != "" && summary.drift.BaselineError == "" && b.selected[checkDrift] {
 		// Only when the run asked to be gated on drift. A code-scanning alert is a
 		// thing somebody has to dismiss by hand, and it outlives the run that filed
 		// it; a first-seen baseline is the ordinary state of an ephemeral CI, so
@@ -214,6 +214,8 @@ func (b *sarifBuilder) session(st *store.Store, summary checkSummary) {
 		// It is also a fact about the run rather than about the traffic, which is
 		// what a text summary is for. Where the gate does care, the level follows
 		// the gate, the way every other result here does.
+		//
+		// A baseline error is filed below instead, at the line of the tool list.
 		b.add(sessionID, sarifRuleID(checkDrift), b.level(checkDrift),
 			fmt.Sprintf("session %s: %s", sessionID, why),
 			"baseline-unverified", 0)
