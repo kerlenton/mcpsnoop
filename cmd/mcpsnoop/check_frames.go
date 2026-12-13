@@ -79,7 +79,12 @@ func frameFindings(st *store.Store, sessionID string) []frameFinding {
 			add(checkError, event.Seq, errorFinding(event))
 		}
 		if event.Kind == store.EventInvalid {
-			add(checkInvalid, event.Seq, "frame on the protocol channel is not valid JSON-RPC")
+			if event.HTTP2Switch {
+				// The store writes the sentence, so the report and the stream read alike.
+				add(checkInvalid, event.Seq, event.Observation)
+			} else {
+				add(checkInvalid, event.Seq, "frame on the protocol channel is not valid JSON-RPC")
+			}
 		}
 		if event.Warning != "" {
 			add(checkWarn, event.Seq, event.Warning)

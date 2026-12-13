@@ -12,6 +12,7 @@ import (
 
 	"github.com/kerlenton/mcpsnoop/internal/paths"
 	"github.com/kerlenton/mcpsnoop/internal/proxy"
+	"github.com/kerlenton/mcpsnoop/internal/store"
 	"github.com/kerlenton/mcpsnoop/internal/toolbaseline"
 )
 
@@ -689,6 +690,35 @@ func TestCheckJUnitReportsSelectedDeprecatedFeature(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("junit stdout missing %q\n%s", want, stdout)
 		}
+	}
+}
+
+// TestCheckNamesTheHTTP2Switch. A session whose client switched stdio to HTTP/2
+// holds its first request, the switch, and nothing after. The default gate fails
+// on the switch, and the one finding says what happened instead of that some
+// line was not JSON.
+func TestCheckNamesTheHTTP2Switch(t *testing.T) {
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	switchFrame := proxy.Envelope{SessionID: "s1", ServerLabel: "srv", Seq: 2, TS: time.Unix(2, 0), Direction: proxy.ClientToServer,
+		Transport: "stdio", Text: "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", HTTP2Switch: true}
+	log := encodeCheckLog(t,
+		checkEnvelope(1, proxy.ClientToServer, `{"jsonrpc":"2.0","id":1,"method":"server/discover"}`),
+		switchFrame,
+	)
+
+	code, stdout, stderr := executeCheck(t, []string{"-"}, log)
+	if code != 1 || stderr != "" {
+		t.Fatalf("a capture that ends at the switch must fail the default check: code %d stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "invalid=1") || !strings.Contains(stdout, "check failed: invalid\n") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	want := "invalid frames:\n  frame 2, " + store.HTTP2SwitchObservation + "\n"
+	if !strings.Contains(stdout, want) {
+		t.Fatalf("stdout has no %q:\n%s", want, stdout)
+	}
+	if strings.Contains(stdout, "not valid JSON-RPC") {
+		t.Fatalf("the switch is reported as a frame that is not JSON:\n%s", stdout)
 	}
 }
 

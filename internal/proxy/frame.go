@@ -147,6 +147,13 @@ type Envelope struct {
 	// instrumented client could not join the client's trace. Nil on stdio, on
 	// server frames, and on a request that carried neither header.
 	TraceContext *TraceContext `json:"trace_context,omitempty"`
+	// HTTP2Switch marks the client frame on which a stdio connection became an
+	// HTTP/2 connection: the client sent the 24-byte preface of RFC 9113 section
+	// 3.4 where a JSON-RPC line was due, which is how the 2027-03-30 revision of
+	// MCP starts its framing. Text holds the preface as it was sent. It is the
+	// last envelope of either direction on the protocol channel. The bytes still
+	// pass, as frames mcpsnoop does not decode.
+	HTTP2Switch bool `json:"http2_switch,omitempty"`
 }
 
 // TraceContext is the W3C trace context of one HTTP request, as sent. baggage

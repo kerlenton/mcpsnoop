@@ -427,8 +427,8 @@ func checkSARIFSignalRule(signal checkSignal) (name, short, full, help string) {
 			"Open the frame the result points at and read what the server actually said, which the message carries verbatim. A run that exercises failure paths on purpose can drop error from --fail-on, or capture only the traffic under test."
 	case checkInvalid:
 		return "InvalidFrame", "A frame is not valid JSON-RPC",
-			"A frame on the protocol channel could not be parsed as JSON-RPC, which usually means something wrote to the transport that is not part of the protocol, or the stream is corrupted.",
-			"On stdio this is almost always a server logging to stdout, which the transport reserves for the protocol. Send that output to stderr instead. If the frame is JSON-RPC that mcpsnoop could not parse, the line the result points at is the whole evidence."
+			"A frame on the protocol channel could not be parsed as JSON-RPC, which usually means something wrote to the transport that is not part of the protocol, or the stream is corrupted. A client switching a stdio connection to HTTP/2 counts here as well, since the capture ends at that frame.",
+			"On stdio this is almost always a server logging to stdout, which the transport reserves for the protocol. Send that output to stderr instead. If the frame is JSON-RPC that mcpsnoop could not parse, the line the result points at is the whole evidence. Where the message says the client switched the connection to HTTP/2, the session itself is fine and the capture is what stopped."
 	case checkWarn:
 		return "ProtocolWarning", "A frame violates a protocol expectation",
 			"A frame breaks an expectation the MCP or JSON-RPC specification sets, such as reusing an id already in flight, answering one id twice, or replying with neither result nor error.",

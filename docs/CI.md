@@ -30,7 +30,7 @@ directory is skipped, since it is a trace file nobody connected to.
 | Signal | Fails on |
 |---|---|
 | `error` | a call answered with a JSON-RPC error, a result marked `isError`, or a task that ended in a failure |
-| `invalid` | a frame on the protocol channel that is not valid JSON-RPC, usually a server logging to stdout |
+| `invalid` | a frame on the protocol channel that is not valid JSON-RPC, usually a server logging to stdout, or the client switching a stdio connection to HTTP/2, which is where the capture ends |
 | `warn` | a frame breaking an expectation the MCP or JSON-RPC specification sets |
 | `mismatch` | a routing header disagreeing with the body, riding a batch, or missing where the revision requires it |
 | `pending` | a request still open when the capture ended, so the caller was left waiting |
