@@ -207,7 +207,7 @@ func TestPumpFramesFlagsTruncated(t *testing.T) {
 	pumpFrames(strings.NewReader(line), &out, observeCap, newRecorder(NopSink()), func(_ place, l []byte, tr bool) {
 		observed = append([]byte(nil), l...)
 		truncated = tr
-	})
+	}, nil, false, nil)
 
 	// Forwarding first: the observer's cap must never reach the data path.
 	if out.String() != line {
@@ -239,7 +239,7 @@ func TestPumpFramesLeavesAWholeLineUnflagged(t *testing.T) {
 	pumpFrames(strings.NewReader(frame+"\r\n"), &out, maxFrameBytes, newRecorder(NopSink()), func(_ place, l []byte, tr bool) {
 		observed = append([]byte(nil), l...)
 		truncated = tr
-	})
+	}, nil, false, nil)
 
 	if truncated {
 		t.Fatal("a line well inside the cap must not be flagged")

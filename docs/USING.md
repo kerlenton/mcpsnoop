@@ -218,6 +218,22 @@ the other.
 mcpsnoop export -T json | jq '.summary.tools[] | {name, errors, protocol_errors, tool_errors}'
 ```
 
+## Tell a short capture from a switched connection
+
+A client that speaks the 2027-03-30 revision can turn a stdio connection into
+HTTP/2. It asks the server which revisions it speaks and, when the answer lists
+that one, sends the 24-byte HTTP/2 connection preface where the next JSON-RPC
+line was due. From there on both pipes carry HTTP/2 frames.
+
+mcpsnoop does not decode those yet. It forwards them, so the session goes on as
+if mcpsnoop were not there, and it stops recording. The stream shows one `http/2`
+row with the reason, the same sentence goes to stderr, and `check` fails on that
+frame as `invalid`. A capture is therefore never a few frames of a long session
+without saying so.
+
+A client that lets you pin the protocol revision records in full on any revision
+up to 2026-07-28.
+
 ## See what the server costs you in context
 
 Tool results enter the model's context on every call. Tool definitions are

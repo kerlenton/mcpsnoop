@@ -4,14 +4,39 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kerlenton/mcpsnoop/internal/jsonwire"
 )
+
+// http2Preface is the 24 bytes a client writes to start HTTP/2 on a connection
+// (RFC 9113, section 3.4). On a stdio server's stdin they are due at two points
+// only, the first byte of the stream and the byte after the client's first
+// request, and they start the framing of the 2027-03-30 revision of MCP. From
+// there on both pipes carry HTTP/2 frames and no more newline-delimited
+// JSON-RPC.
+const http2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+// http2SwitchNotice says on stderr what the switch means for the recording.
+const http2SwitchNotice = "mcpsnoop: the client switched this stdio connection to HTTP/2, the framing of MCP 2027-03-30. mcpsnoop forwards it unchanged but does not decode it, so nothing after this point is recorded."
+
+// switchWatch is the HTTP/2 switch of one stdio session, shared by its two
+// protocol pumps. Only the client can start it, so only the pump that reads the
+// client looks for the preface. Both stop decoding at it, since the server
+// answers in frames from its first byte back. A nil one never switches.
+type switchWatch struct {
+	http2 atomic.Bool
+}
+
+func (w *switchWatch) switched() bool { return w != nil && w.http2.Load() }
+
+func (w *switchWatch) start() { w.http2.Store(true) }
 
 func cwd() string {
 	d, _ := os.Getwd()
@@ -58,7 +83,10 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 	}
 	in := orReader(cfg.In, os.Stdin)
 	out := orWriter(cfg.Out, os.Stdout)
-	errOut := orWriter(cfg.Err, os.Stderr)
+	// The server's stderr and the notice for an HTTP/2 switch reach errOut from two
+	// goroutines, so the two take turns. An os.File needs no such help and the
+	// buffer of a test does.
+	errOut := &syncWriter{Writer: orWriter(cfg.Err, os.Stderr)}
 	sink := cfg.Sink
 	if sink == nil {
 		sink = NopSink()
@@ -145,10 +173,22 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 	// when it exits). The detached write racing cmd.Wait closing the pipe is safe.
 	// os.File is internally locked and the write just returns an error, ending the
 	// pump. The process exits right after RunStdio returns anyway.
+	//
+	// Both protocol pumps share the switch to HTTP/2. The client's pump is the one
+	// that can see it start, and it answers with one frame that says so and the
+	// same sentence on stderr. After that the frames pass undecoded, so the capture
+	// ends on that frame instead of on binary read as lines.
+	watch := &switchWatch{}
+	onSwitch := func(p place, preface []byte) {
+		env := frame(ClientToServer, nil, string(preface), false)
+		env.HTTP2Switch = true
+		rec.fill(p, env)
+		fmt.Fprintln(errOut, http2SwitchNotice)
+	}
 	go func() {
 		// Closing the server's stdin signals EOF so it can shut down cleanly.
 		defer srvStdin.Close()
-		pumpFrames(in, srvStdin, maxFrameBytes, rec, observe(ClientToServer))
+		pumpFrames(in, srvStdin, maxFrameBytes, rec, observe(ClientToServer), watch, true, onSwitch)
 	}()
 
 	var wg sync.WaitGroup
@@ -157,7 +197,7 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 	// server -> client
 	go func() {
 		defer wg.Done()
-		pumpFrames(srvStdout, out, maxFrameBytes, rec, observe(ServerToClient))
+		pumpFrames(srvStdout, out, maxFrameBytes, rec, observe(ServerToClient), watch, false, nil)
 	}()
 
 	// server stderr -> our stderr (forwarded) + observed line-by-line
@@ -202,68 +242,166 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 // it the store reads the fragment as a stray non-JSON line and reports the
 // stream as corrupted, which is a diagnosis about the server rather than about
 // the observer's own cap.
-func pumpFrames(src io.Reader, dst io.Writer, observeCap int, rec *recorder, observe func(p place, line []byte, truncated bool)) {
+//
+// switched is the switch to HTTP/2 of the session, and nil for a stream that
+// cannot make one. fromClient is the pump that reads the client, which is the
+// only side that sends the preface. At the start of a line, bytes that are the
+// start of the preface wait for the bytes that say whether they are it, which
+// holds back a line no server was waiting for, since JSON-RPC never begins with
+// them. onSwitch gets the preface and its place once it is whole, before the
+// server can have answered it. From then on both pumps forward what they read
+// and observe nothing, after finishing a line already begun.
+func pumpFrames(src io.Reader, dst io.Writer, observeCap int, rec *recorder, observe func(p place, line []byte, truncated bool), switched *switchWatch, fromClient bool, onSwitch func(p place, preface []byte)) {
 	r := bufio.NewReaderSize(src, 64<<10)
 	var pending []byte // accumulated bytes of the current (unterminated) line
 	var truncated bool
+	var held []byte // the start of a line that is the start of the preface so far, shorter than it
+
+	// deliver forwards a chunk and, when it ends a line, observes the line.
+	deliver := func(part []byte) (failed bool) {
+		ends := part[len(part)-1] == '\n'
+		var p place
+		if ends {
+			p = rec.take()
+		}
+		// Forward verbatim, immediately.
+		if _, werr := dst.Write(part); werr != nil {
+			if ends {
+				rec.drop(p)
+			}
+			return true
+		}
+		if f, ok := dst.(interface{ Flush() error }); ok {
+			_ = f.Flush()
+		}
+		switch room := observeCap - len(pending); {
+		case room <= 0:
+			truncated = true
+		case len(part) > room:
+			pending = append(pending, part[:room]...)
+			truncated = true
+		default:
+			pending = append(pending, part...)
+		}
+		if !ends {
+			return false
+		}
+		// The chunk ends the line, but the copy may not: once the cap is
+		// reached the terminator is among the bytes we stopped taking. Strip
+		// only what is actually present, or a truncated line loses a byte of
+		// its own content to a terminator that never made it into the copy.
+		line := pending
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			line = line[:len(line)-1]
+			if len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+		}
+		if len(line) > 0 {
+			observe(p, line, truncated)
+		} else {
+			rec.drop(p)
+		}
+		pending = nil
+		truncated = false
+		return false
+	}
+
 	for {
 		chunk, err := r.ReadSlice('\n')
-		if len(chunk) > 0 {
-			ends := chunk[len(chunk)-1] == '\n'
-			var p place
-			if ends {
-				p = rec.take()
+		// A held start that the next bytes proved to be an ordinary line goes
+		// through the line path before the chunk that proved it.
+		var ordinary []byte
+		if fromClient && len(chunk) > 0 && !switched.switched() && (len(held) > 0 || len(pending) == 0) {
+			candidate := chunk
+			if len(held) > 0 {
+				candidate = append(held, chunk...)
 			}
-			// Forward verbatim, immediately.
-			if _, werr := dst.Write(chunk); werr != nil {
-				if ends {
+			switch n := prefaceMatch(candidate); {
+			case n == len(http2Preface):
+				// Set before the preface is forwarded, so the other pump has seen
+				// the switch before the server can answer it in frames.
+				switched.start()
+				p := rec.take()
+				if writeChunk(dst, candidate[:n]) {
 					rec.drop(p)
+					return
 				}
+				onSwitch(p, candidate[:n])
+				held, chunk = nil, candidate[n:]
+			case n == len(candidate):
+				held, chunk = candidate, nil
+			default:
+				ordinary, held = held, nil
+			}
+		}
+		if len(ordinary) > 0 && deliver(ordinary) {
+			return
+		}
+		// Both pipes carry HTTP/2 frames from the switch on. They pass as they
+		// are, once a line the server had begun is finished.
+		if switched.switched() && len(pending) == 0 {
+			if len(chunk) > 0 && writeChunk(dst, chunk) {
 				return
 			}
-			if f, ok := dst.(interface{ Flush() error }); ok {
-				_ = f.Flush()
+			if err != nil && err != bufio.ErrBufferFull {
+				return
 			}
-			switch room := observeCap - len(pending); {
-			case room <= 0:
-				truncated = true
-			case len(chunk) > room:
-				pending = append(pending, chunk[:room]...)
-				truncated = true
-			default:
-				pending = append(pending, chunk...)
-			}
-			if ends {
-				// The chunk ends the line, but the copy may not: once the cap is
-				// reached the terminator is among the bytes we stopped taking. Strip
-				// only what is actually present, or a truncated line loses a byte of
-				// its own content to a terminator that never made it into the copy.
-				line := pending
-				if len(line) > 0 && line[len(line)-1] == '\n' {
-					line = line[:len(line)-1]
-					if len(line) > 0 && line[len(line)-1] == '\r' {
-						line = line[:len(line)-1]
-					}
-				}
-				if len(line) > 0 {
-					observe(p, line, truncated)
-				} else {
-					rec.drop(p)
-				}
-				pending = nil
-				truncated = false
-			}
+			continue
+		}
+		if len(chunk) > 0 && deliver(chunk) {
+			return
 		}
 		if err == bufio.ErrBufferFull {
 			continue // line longer than the buffer, keep reading
 		}
 		if err != nil {
+			// The stream ended inside a held start, which was an ordinary line.
+			if len(held) > 0 {
+				deliver(held)
+				held = nil
+			}
 			if len(pending) > 0 {
 				observe(rec.take(), pending, truncated)
 			}
 			return
 		}
 	}
+}
+
+// prefaceMatch returns how many of b's first bytes are the start of the HTTP/2
+// preface, so len(http2Preface) means b starts with the whole of it.
+func prefaceMatch(b []byte) int {
+	n := min(len(b), len(http2Preface))
+	for i := range n {
+		if b[i] != http2Preface[i] {
+			return i
+		}
+	}
+	return n
+}
+
+// writeChunk forwards bytes and observes nothing.
+func writeChunk(dst io.Writer, b []byte) (failed bool) {
+	if _, err := dst.Write(b); err != nil {
+		return true
+	}
+	if f, ok := dst.(interface{ Flush() error }); ok {
+		_ = f.Flush()
+	}
+	return false
+}
+
+// syncWriter is a writer two goroutines write to, each with whole lines.
+type syncWriter struct {
+	mu sync.Mutex
+	io.Writer
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.Writer.Write(p)
 }
 
 // pumpLines copies src->dst and reports each complete line as a string, with the

@@ -417,6 +417,12 @@ func plan(rec *Recording) ([]*step, []*slot, map[string]int) {
 			case env.Truncated:
 				st.skip = "it was cut at the frame-size limit when it was recorded"
 				continue
+			case env.HTTP2Switch:
+				// The pipes carried HTTP/2 from here on, and the replay speaks
+				// newline-delimited JSON-RPC. What the client sent after the switch
+				// is not in the recording.
+				st.skip = "the client switched the connection to HTTP/2 here, which a replay does not speak"
+				continue
 			case len(env.Raw) == 0:
 				st.skip = "it was not JSON when it was recorded"
 				continue

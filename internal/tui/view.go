@@ -805,6 +805,13 @@ func (m Model) streamCells(e store.EventView) streamCell {
 		}
 	case store.EventInvalid:
 		c.dir, c.method, c.status = "!", "invalid rpc", "bad"
+		if e.HTTP2Switch {
+			// The client switched the connection to HTTP/2, which reads as that and
+			// not as a line of the server's that was not JSON. The observation
+			// below is the whole row.
+			c.method = "http/2"
+			break
+		}
 		if len(e.Raw) > 0 {
 			c.detail = string(e.Raw)
 		} else {

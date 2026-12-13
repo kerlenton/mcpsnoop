@@ -249,6 +249,10 @@ type call struct {
 	retryAfterCancel bool
 }
 
+// HTTP2SwitchObservation is written on the frame where the client switched a
+// stdio connection to HTTP/2. The stream and the reports read the same sentence.
+const HTTP2SwitchObservation = "the client switched the connection to HTTP/2 here, the framing of MCP revision 2027-03-30; mcpsnoop forwards it but does not decode it, so the capture ends at this frame"
+
 // event is the mutable internal timeline entry.
 type event struct {
 	seq                uint64
@@ -274,6 +278,7 @@ type event struct {
 	truncated          bool   // the observed copy was capped at the frame-size limit
 	outputMismatch     bool   // a tool result breaks its own outputSchema (structured flag for warning)
 	abandoned          bool   // the client left the exchange before its answer came back
+	http2Switch        bool   // the client switched a stdio connection to HTTP/2 here, and nothing after it was decoded
 	deprecated         string // a deprecated MCP feature was used (structured, not a protocol warning)
 	cacheHint          CacheHint
 	cacheStaleRefetch  string // client re-fetched inside a declared ttlMs window (structured, not a protocol warning)
@@ -576,6 +581,18 @@ func (s *Store) Ingest(e proxy.Envelope) EventView {
 			// traffic was correct in both directions.
 			sess.truncatedRequests++
 		}
+		s.appendEvent(sess, ev)
+		return ev.view(sess)
+	}
+
+	// The client switched the stdio connection to HTTP/2. The preface is on the
+	// protocol channel and is not JSON-RPC, so the gate counts it with the invalid
+	// frames: a capture that ends there cannot vouch for the session. The sentence
+	// is what tells a reader why one frame did.
+	if e.HTTP2Switch {
+		ev.kind = EventInvalid
+		ev.http2Switch = true
+		ev.observation = HTTP2SwitchObservation
 		s.appendEvent(sess, ev)
 		return ev.view(sess)
 	}

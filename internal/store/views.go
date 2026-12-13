@@ -114,6 +114,11 @@ type EventView struct {
 	// Abandoned is true on the transport event recorded when the client left an
 	// HTTP exchange before the answer to its request came back.
 	Abandoned bool
+	// HTTP2Switch is true on the invalid frame recorded where the client switched
+	// a stdio connection to HTTP/2. Nothing after it was decoded, so it is the
+	// last frame of either direction on the protocol channel, and Observation
+	// says so.
+	HTTP2Switch bool
 	// Deprecated carries a heads-up when a frame uses a feature deprecated in the
 	// 2026-07-28 MCP release. It is structured like Truncated and never fails check.
 	Deprecated string
@@ -510,6 +515,7 @@ func (e *event) view(sess *session) EventView {
 		Truncated:          e.truncated,
 		OutputMismatch:     e.outputMismatch,
 		Abandoned:          e.abandoned,
+		HTTP2Switch:        e.http2Switch,
 		Deprecated:         e.deprecated,
 		CacheHint:          e.cacheHint,
 		CacheStaleRefetch:  e.cacheStaleRefetch,
