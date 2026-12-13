@@ -183,7 +183,7 @@ Fix the server, record again, and compare the two verdicts.
 Check a committed capture, or replay it against every build without a model:
 
 ```yaml
-- uses: kerlenton/mcpsnoop@v0.30.0
+- uses: kerlenton/mcpsnoop@v0.31.0
   with:
     session: tests/mcp/session.jsonl
     fail-on: error,invalid,warn,annotations,instruction,injection

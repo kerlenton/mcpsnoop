@@ -1,6 +1,6 @@
 {
   "name": "mcpsnoop",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "description": "Records and checks what an MCP client and an MCP server say to each other. Carries the mcpsnoop skill so the agent reaches for it when an MCP server misbehaves.",
   "author": {
     "name": "Semyon Usachev",
