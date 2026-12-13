@@ -25,10 +25,9 @@ Or keep these lines in `AGENTS.md` or `CLAUDE.md`:
 
 ```markdown
 When an MCP server misbehaves, or has to be checked, use mcpsnoop (`npx -y mcpsnoop`).
-Record with `mcpsnoop --trace-file mcp.jsonl -- <server command>`, piping the
-JSON-RPC requests into it. Read the verdict with `mcpsnoop check mcp.jsonl`:
-exit code 1 means findings. Read the frames with `mcpsnoop export -T text
-mcp.jsonl`. Do not guess from logs.
+Run `mcpsnoop --check --trace-file mcp.jsonl -- <server command>`, piping the
+JSON-RPC requests into it. Exit code 1 means findings, printed at the end.
+Read the frames with `mcpsnoop export -T text mcp.jsonl`. Do not guess from logs.
 ```
 
 In Claude Code the plugin brings the same skill:

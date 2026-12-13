@@ -19,8 +19,9 @@ metadata:
 
 mcpsnoop sits between an MCP client and an MCP server and records every
 JSON-RPC frame. It never changes what either side sends. The capture becomes a
-verdict: `check` exits non-zero on what you gate on. Everything below runs
-without a terminal. The live view, `mcpsnoop` with no arguments, needs one.
+verdict: `check` exits non-zero on what you gate on, and `--check` on a wrapped
+command gives that verdict from the same run. Everything below runs without a
+terminal. The live view, `mcpsnoop` with no arguments, needs one.
 
 ## Before you start
 
@@ -82,10 +83,26 @@ Point the client at port 7000 and use it as usual.
 
 ## 2. Read the verdict
 
+Fastest: add `--check` to any shim command of the previous section. The check
+runs when the server exits and the process exits with the check's code.
+
+```bash
+printf '%s\n' "$INITIALIZE" "$TOOLS_LIST" \
+  | mcpsnoop --check --report report.json --format json --fail-on annotations,instruction -- node dist/index.js
+```
+
+Exit code 0 means the check passed, 1 means a finding you gated on, 2 means the
+check could not run. A server that exits non-zero skips the check, and its exit
+code is the result. The report goes to the file `--report` names. Name a file
+whenever you read the report in JSON, JUnit or SARIF, because stderr also
+carries the server's own stderr.
+
+Without `--check`, run the check yourself:
+
 ```bash
 mcpsnoop check mcp.jsonl                    # text, and the exit code
 mcpsnoop check --format json mcp.jsonl       # for a script
-mcpsnoop check --format sarif -o check.sarif mcp.jsonl
+mcpsnoop check --format sarif mcp.jsonl > check.sarif
 ```
 
 Exit code 0 means the check passed, 1 means a finding you gated on. The default
