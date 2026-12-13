@@ -106,14 +106,16 @@ release-prep:
 # one part of this repository that runs on other people's machines. Its tests
 # drive the real scripts against a stand-in releases page and a stand-in binary,
 # so they need mcpsnoop built but no network. shellcheck is run when it is here,
-# since a contributor working on Go has no reason to have installed it.
+# and so are the tests of the OpenCode plugin, which is JavaScript, since a
+# contributor working on Go has no reason to have installed either.
 action-test: shellcheck-bin
 	@$(GO) build -o "$(CURDIR)/.action-bin/mcpsnoop" ./cmd/mcpsnoop
 	@"$(CURDIR)/.action-bin/shellcheck" action/*.sh action/tests/*.sh
 	@PATH="$(CURDIR)/.action-bin:$$PATH" bash action/tests/install_test.sh
 	@PATH="$(CURDIR)/.action-bin:$$PATH" bash action/tests/check_test.sh
 	@bash action/tests/docs_test.sh
-	@node --test plugins/opencode/index.test.mjs
+	@if command -v node >/dev/null 2>&1; then node --test plugins/opencode/index.test.mjs; \
+	else echo "skip: node is not installed, so the tests of the OpenCode plugin did not run"; fi
 	@rm -rf "$(CURDIR)/.action-bin"
 
 # Resolve a shellcheck of exactly SHELLCHECK_VERSION: the one already installed
