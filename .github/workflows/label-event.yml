@@ -1,0 +1,22 @@
+name: label event
+
+# Runs on the pull request events that can change a PR's label, and does
+# nothing but finish. Its completion is what starts label.yml, which runs on the
+# default branch with a token that can write. On pull_request itself that token
+# is read-only for a PR from a fork or from Dependabot, which is where an
+# outside contribution comes from, and the write is refused.
+#
+# The job reads nothing, writes nothing and checks out nothing. It exists so
+# that label.yml has a run to follow.
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A pull request was opened, edited or reopened."
