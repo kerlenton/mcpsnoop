@@ -12,6 +12,31 @@ tracing backend as OpenTelemetry spans.
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Marketplace](https://img.shields.io/badge/marketplace-mcpsnoop-blue?logo=github)](https://github.com/marketplace/actions/mcpsnoop)
 
+## For agents
+
+If you are an agent that has to debug, test or review an MCP server, install
+the skill and follow it:
+
+```bash
+npx skills add kerlenton/mcpsnoop
+```
+
+Or keep these lines in `AGENTS.md` or `CLAUDE.md`:
+
+```markdown
+When an MCP server misbehaves, or has to be checked, use mcpsnoop (`npx -y mcpsnoop`).
+Run `mcpsnoop --check -- <server command>`, piping the JSON-RPC requests into it.
+Exit code 1 means findings, printed at the end. Read the frames with
+`mcpsnoop export -T text`. Do not guess from logs.
+```
+
+In Claude Code the plugin brings the same skill:
+
+```bash
+claude plugin marketplace add kerlenton/mcpsnoop
+claude plugin install mcpsnoop@mcpsnoop
+```
+
 <p align="center">
   <img src="docs/demo.gif" alt="mcpsnoop demo">
 </p>

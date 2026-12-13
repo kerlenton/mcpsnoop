@@ -95,11 +95,12 @@ release-prep:
 		printf 'TAG must be a full release tag such as v0.22.0, got "%s"\n' "$$MCPSNOOP_RELEASE_TAG" >&2; \
 		exit 1; \
 	}
-	@sed -i.bak -E "s|(kerlenton/mcpsnoop@)v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|g" README.md
+	@sed -i.bak -E "s|(kerlenton/mcpsnoop@)v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|g" README.md skills/mcpsnoop/SKILL.md
 	@sed -i.bak -E "s|(for example )v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|" action.yml
-	@rm -f README.md.bak action.yml.bak
+	@sed -i.bak -E "s|(\"version\": \")v?[0-9]+\.[0-9]+\.[0-9]+|\1$${MCPSNOOP_RELEASE_TAG#v}|" .claude-plugin/plugin.json
+	@rm -f README.md.bak action.yml.bak .claude-plugin/plugin.json.bak skills/mcpsnoop/SKILL.md.bak
 	@bash action/tests/docs_test.sh
-	@git --no-pager diff --stat README.md action.yml
+	@git --no-pager diff --stat README.md action.yml .claude-plugin/plugin.json skills/mcpsnoop/SKILL.md
 
 # The GitHub Action is shell, so the Go gate above cannot see it, and it is the
 # one part of this repository that runs on other people's machines. Its tests

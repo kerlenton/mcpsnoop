@@ -1,0 +1,15 @@
+{
+  "name": "mcpsnoop",
+  "description": "The mcpsnoop plugin: the skill that teaches an agent to record and check MCP traffic.",
+  "owner": {
+    "name": "Semyon Usachev",
+    "url": "https://github.com/kerlenton"
+  },
+  "plugins": [
+    {
+      "name": "mcpsnoop",
+      "source": "./",
+      "description": "Records and checks what an MCP client and an MCP server say to each other."
+    }
+  ]
+}
