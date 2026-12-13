@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kerlenton/mcpsnoop/internal/proxy"
+	"github.com/kerlenton/mcpsnoop/internal/toolbaseline"
 )
 
 func TestCheckSARIFCleanSessionDeclaresEveryRuleAndNoResults(t *testing.T) {
@@ -394,6 +395,41 @@ func TestCheckSARIFReportsAnUnverifiableBaselineWhenDriftIsGated(t *testing.T) {
 		if !strings.Contains(results[0].Message.Text, want) {
 			t.Errorf("the message does not mention %q: %q", want, results[0].Message.Text)
 		}
+	}
+}
+
+// TestCheckSARIFFilesOneResultForABaselineThatCannotBeRead. The gate counts an
+// unreadable baseline once, so the report carries one result for it, the one at
+// the tools/list line.
+func TestCheckSARIFFilesOneResultForABaselineThatCannotBeRead(t *testing.T) {
+	t.Setenv("MCPSNOOP_HOME", t.TempDir())
+	baselines := t.TempDir()
+	if err := os.WriteFile(toolbaseline.New(baselines).Path("srv"), []byte("{bad json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "run.jsonl")
+	writeCheckLog(t, path,
+		checkEnvelope(1, proxy.ClientToServer, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`),
+		checkEnvelope(2, proxy.ServerToClient, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search","inputSchema":{"type":"object"}}]}}`),
+	)
+
+	code, stdout, _ := executeCheck(t, []string{"--format", "sarif", "--fail-on", "drift", "--baseline", baselines, path}, "")
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1: a run gated on drift that verified nothing has not passed", code)
+	}
+	report := decodeCheckSARIF(t, stdout)
+	results := sarifResultsFor(report, "mcpsnoop/drift")
+	if len(results) != 1 {
+		t.Fatalf("drift results for one unreadable baseline = %d, want 1: %q", len(results), sarifMessagesFor(report, "mcpsnoop/drift"))
+	}
+	if results[0].Level != "error" {
+		t.Fatalf("level = %q, want error so the report and the gate agree", results[0].Level)
+	}
+	if !strings.Contains(results[0].Message.Text, "tool baseline error:") {
+		t.Fatalf("the message does not name the baseline error: %q", results[0].Message.Text)
+	}
+	if line := sarifRegionOf(t, results[0]).StartLine; line != 2 {
+		t.Fatalf("the result is on line %d, want 2, the tools/list response", line)
 	}
 }
 
