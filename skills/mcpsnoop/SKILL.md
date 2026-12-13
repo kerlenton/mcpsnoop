@@ -73,6 +73,13 @@ mcpsnoop unwrap <server> --client claude-code           # put it back
 home directory. Then ask the user to restart the client and use the server.
 With no file named, `check` and `export` read the newest session.
 
+In OpenCode, add the plugin instead and no config has to be edited. It starts
+every local MCP server through mcpsnoop:
+
+```json
+{ "plugin": ["file:///Users/you/mcpsnoop/plugins/opencode/index.js"] }
+```
+
 ### Streamable HTTP
 
 ```bash
