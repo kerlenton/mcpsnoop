@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -245,35 +246,21 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 //
 // switched is the switch to HTTP/2 of the session, and nil for a stream that
 // cannot make one. fromClient is the pump that reads the client, which is the
-// only side that sends the preface. At the start of a line, bytes that are the
-// start of the preface wait for the bytes that say whether they are it, which
-// holds back a line no server was waiting for, since JSON-RPC never begins with
-// them. onSwitch gets the preface and its place once it is whole, before the
-// server can have answered it. From then on both pumps forward what they read
-// and observe nothing, after finishing a line already begun.
+// only side that sends the preface. A line that starts like the preface is
+// forwarded as it arrives, like every other, and only its observation waits for
+// the bytes that say whether it is the preface, since no JSON-RPC line starts
+// with them. onSwitch gets the preface and its place once it is whole, before
+// the server can have answered it. From then on both pumps forward what they
+// read and observe nothing, after finishing a line already begun.
 func pumpFrames(src io.Reader, dst io.Writer, observeCap int, rec *recorder, observe func(p place, line []byte, truncated bool), switched *switchWatch, fromClient bool, onSwitch func(p place, preface []byte)) {
 	r := bufio.NewReaderSize(src, 64<<10)
 	var pending []byte // accumulated bytes of the current (unterminated) line
 	var truncated bool
-	var held []byte // the start of a line that is the start of the preface so far, shorter than it
 
-	// deliver forwards a chunk and, when it ends a line, observes the line.
-	deliver := func(part []byte) (failed bool) {
-		ends := part[len(part)-1] == '\n'
-		var p place
-		if ends {
-			p = rec.take()
-		}
-		// Forward verbatim, immediately.
-		if _, werr := dst.Write(part); werr != nil {
-			if ends {
-				rec.drop(p)
-			}
-			return true
-		}
-		if f, ok := dst.(interface{ Flush() error }); ok {
-			_ = f.Flush()
-		}
+	// track keeps a chunk that was forwarded for observation, and observes the
+	// line it ends. p is the place taken before the chunk was forwarded, when it
+	// ends a line.
+	track := func(part []byte, p place, taken bool) {
 		switch room := observeCap - len(pending); {
 		case room <= 0:
 			truncated = true
@@ -283,8 +270,8 @@ func pumpFrames(src io.Reader, dst io.Writer, observeCap int, rec *recorder, obs
 		default:
 			pending = append(pending, part...)
 		}
-		if !ends {
-			return false
+		if part[len(part)-1] != '\n' {
+			return
 		}
 		// The chunk ends the line, but the copy may not: once the cap is
 		// reached the terminator is among the bytes we stopped taking. Strip
@@ -304,39 +291,135 @@ func pumpFrames(src io.Reader, dst io.Writer, observeCap int, rec *recorder, obs
 		}
 		pending = nil
 		truncated = false
+	}
+
+	// pass forwards a chunk and keeps it for observation.
+	pass := func(part []byte) (failed bool) {
+		taken := part[len(part)-1] == '\n'
+		var p place
+		if taken {
+			p = rec.take()
+		}
+		if writeChunk(dst, part) {
+			if taken {
+				rec.drop(p)
+			}
+			return true
+		}
+		track(part, p, taken)
+		return false
+	}
+
+	// cand is the start of a line that is the start of the HTTP/2 preface as far
+	// as it goes, shorter than the preface: forwarded, and observed only once the
+	// bytes after it say which of the two it is. candPlace is the place of its
+	// first line, taken before that line was forwarded, once it has ended.
+	var cand []byte
+	var candPlace place
+	var candTaken bool
+
+	// settleCand observes a candidate that was an ordinary line after all, one
+	// line of it at a time. The first has its place already. A later one takes
+	// its place once its bytes are out, which is late by the rule above and
+	// costs nothing, since the line is not JSON-RPC and no peer answers it.
+	settleCand := func() {
+		for len(cand) > 0 {
+			piece := cand
+			if i := bytes.IndexByte(cand, '\n'); i >= 0 {
+				piece, cand = cand[:i+1], cand[i+1:]
+			} else {
+				cand = nil
+			}
+			var p place
+			taken := false
+			if piece[len(piece)-1] == '\n' {
+				if candTaken {
+					p, taken, candTaken = candPlace, true, false
+				} else {
+					p, taken = rec.take(), true
+				}
+			}
+			track(piece, p, taken)
+		}
+		if candTaken {
+			rec.drop(candPlace)
+			candTaken = false
+		}
+	}
+
+	// openCand forwards the first bytes of a candidate and keeps them. The place
+	// of the candidate's first line is taken before that line is forwarded, as
+	// for any line. It is the switch frame's place if the candidate is the
+	// preface.
+	openCand := func(first []byte) (failed bool) {
+		if first[len(first)-1] == '\n' && !candTaken {
+			candPlace, candTaken = rec.take(), true
+		}
+		if writeChunk(dst, first) {
+			if candTaken {
+				rec.drop(candPlace)
+				candTaken = false
+			}
+			return true
+		}
+		cand = append(cand, first...)
 		return false
 	}
 
 	for {
 		chunk, err := r.ReadSlice('\n')
-		// A held start that the next bytes proved to be an ordinary line goes
-		// through the line path before the chunk that proved it.
-		var ordinary []byte
-		if fromClient && len(chunk) > 0 && !switched.switched() && (len(held) > 0 || len(pending) == 0) {
-			candidate := chunk
-			if len(held) > 0 {
-				candidate = append(held, chunk...)
-			}
-			switch n := prefaceMatch(candidate); {
-			case n == len(http2Preface):
-				// Set before the preface is forwarded, so the other pump has seen
-				// the switch before the server can answer it in frames.
-				switched.start()
-				p := rec.take()
-				if writeChunk(dst, candidate[:n]) {
-					rec.drop(p)
-					return
+		if fromClient && len(chunk) > 0 && !switched.switched() {
+			// A candidate is settled by the bytes that follow it, and those are
+			// looked at before they are forwarded, so a preface that ends in this
+			// chunk is known before the server can answer it.
+			if len(cand) > 0 {
+				n := len(cand) + prefaceMatchAt(chunk, len(cand))
+				switch {
+				case n == len(http2Preface):
+					tail := len(http2Preface) - len(cand)
+					preface := append(cand, chunk[:tail]...)
+					p := candPlace
+					if !candTaken {
+						p = rec.take()
+					}
+					cand, candTaken = nil, false
+					switched.start()
+					if writeChunk(dst, chunk) {
+						rec.drop(p)
+						return
+					}
+					onSwitch(p, preface)
+					chunk = nil
+				case n == len(cand)+len(chunk):
+					// Still the start of the preface, and nothing more.
+					if openCand(chunk) {
+						return
+					}
+					chunk = nil
+				default:
+					settleCand()
 				}
-				onSwitch(p, candidate[:n])
-				held, chunk = nil, candidate[n:]
-			case n == len(candidate):
-				held, chunk = candidate, nil
-			default:
-				ordinary, held = held, nil
+			} else if len(pending) == 0 && err == nil {
+				// A line starts in this chunk. At the end of the stream nothing
+				// is left to decide a start that looks like the preface, and it
+				// is an unterminated line like any other.
+				switch n := prefaceMatch(chunk); {
+				case n == len(http2Preface):
+					p := rec.take()
+					switched.start()
+					if writeChunk(dst, chunk) {
+						rec.drop(p)
+						return
+					}
+					onSwitch(p, chunk[:n])
+					chunk = nil
+				case n == len(chunk):
+					if openCand(chunk) {
+						return
+					}
+					chunk = nil
+				}
 			}
-		}
-		if len(ordinary) > 0 && deliver(ordinary) {
-			return
 		}
 		// Both pipes carry HTTP/2 frames from the switch on. They pass as they
 		// are, once a line the server had begun is finished.
@@ -349,18 +432,15 @@ func pumpFrames(src io.Reader, dst io.Writer, observeCap int, rec *recorder, obs
 			}
 			continue
 		}
-		if len(chunk) > 0 && deliver(chunk) {
+		if len(chunk) > 0 && pass(chunk) {
 			return
 		}
 		if err == bufio.ErrBufferFull {
 			continue // line longer than the buffer, keep reading
 		}
 		if err != nil {
-			// The stream ended inside a held start, which was an ordinary line.
-			if len(held) > 0 {
-				deliver(held)
-				held = nil
-			}
+			// A candidate the stream ends inside was an ordinary line.
+			settleCand()
 			if len(pending) > 0 {
 				observe(rec.take(), pending, truncated)
 			}
@@ -371,10 +451,14 @@ func pumpFrames(src io.Reader, dst io.Writer, observeCap int, rec *recorder, obs
 
 // prefaceMatch returns how many of b's first bytes are the start of the HTTP/2
 // preface, so len(http2Preface) means b starts with the whole of it.
-func prefaceMatch(b []byte) int {
-	n := min(len(b), len(http2Preface))
+func prefaceMatch(b []byte) int { return prefaceMatchAt(b, 0) }
+
+// prefaceMatchAt returns how many of b's first bytes continue the preface from
+// its byte at, which is how many of the bytes before b matched.
+func prefaceMatchAt(b []byte, at int) int {
+	n := min(len(b), len(http2Preface)-at)
 	for i := range n {
-		if b[i] != http2Preface[i] {
+		if b[i] != http2Preface[at+i] {
 			return i
 		}
 	}
