@@ -16,7 +16,7 @@ const (
 	// limitStartup covers the requests that start a server, initialize on every
 	// revision before 2026-07-28 and server/discover, which replaced it.
 	limitStartup limitScope = "startup"
-	// limitRequest covers every request to a server reached over HTTP.
+	// limitRequest covers every other request to a server reached over HTTP.
 	limitRequest limitScope = "request"
 )
 
@@ -76,7 +76,7 @@ func (l clientLimit) applies(method, transport string) bool {
 	case limitStartup:
 		return isStartup(method)
 	case limitRequest:
-		return transport == proxy.TransportHTTP
+		return transport == proxy.TransportHTTP && !isStartup(method)
 	}
 	return false
 }
