@@ -2014,6 +2014,7 @@ func (sess *session) applyToolsList(reqParams, result json.RawMessage, redacted 
 			Cost: ToolCost{
 				Name:             name,
 				Bytes:            compactJSONLen(rawTool),
+				ModelBytes:       modelFacingLen(rawTool),
 				DescriptionBytes: compactJSONLen(tool.Description),
 				SchemaBytes:      compactJSONLen(tool.InputSchema),
 				FindingKinds:     findingKinds(findings),
@@ -2065,6 +2066,36 @@ func compactJSONLen(raw json.RawMessage) int {
 	if json.Compact(&buf, raw) != nil {
 		return len(raw) // unparseable, fall back to the bytes as they arrived
 	}
+	return buf.Len()
+}
+
+// modelFacingLen is the tool as the clients measured for it hand it to the
+// model: name, description and inputSchema alone, as one compact JSON object.
+// Each value is compacted from the bytes the server sent, so a description
+// measured here is spelled the way it is in Bytes. An absent field adds
+// nothing, and a definition that cannot be read counts as a whole.
+func modelFacingLen(rawTool json.RawMessage) int {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(rawTool, &fields) != nil {
+		return compactJSONLen(rawTool)
+	}
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for _, key := range []string{"name", "description", "inputSchema"} {
+		value := bytes.TrimSpace(fields[key])
+		if len(value) == 0 || bytes.Equal(value, []byte("null")) {
+			continue
+		}
+		if buf.Len() > 1 {
+			buf.WriteByte(',')
+		}
+		buf.WriteString(strconv.Quote(key))
+		buf.WriteByte(':')
+		if json.Compact(&buf, value) != nil {
+			buf.Write(value)
+		}
+	}
+	buf.WriteByte('}')
 	return buf.Len()
 }
 

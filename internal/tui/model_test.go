@@ -2179,7 +2179,7 @@ func TestSummaryReportsContextCostInBytes(t *testing.T) {
 	m = typeRunes(t, m, "s")
 	out := m.overlayRaw
 
-	for _, want := range []string{"definitions", "2 tools", "DEF", "RESULT", "KiB", "paid on every conversation", "heaviest"} {
+	for _, want := range []string{"definitions", "2 tools", "DEF", "RESULT", "KiB", "of tool definitions", "of it name, description and input schema", "heaviest"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("tool summary missing %q\n%s", want, out)
 		}
@@ -2206,7 +2206,7 @@ func TestSummaryMarksAnUnfinishedToolList(t *testing.T) {
 			t.Fatalf("an unfinished list must say so, missing %q\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "paid on every conversation") {
+	if strings.Contains(out, "of it name, description and input schema") {
 		t.Fatalf("a partial sum must not be worded as the settled cost\n%s", out)
 	}
 }

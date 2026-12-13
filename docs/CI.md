@@ -337,6 +337,12 @@ page is judged on every page the capture holds, and one that never finished is
 reported as what was seen so far rather than as the whole. A session that never
 listed its tools advertised nothing, and passes.
 
+`--max-tool-def-bytes` judges the whole definition as the server sent it, an
+output schema or an icon included. The tool summary and the export also carry
+the name, description and input schema alone, under `model_bytes`: the part
+that Claude Code, Codex, Gemini CLI and OpenCode pass on to the model. There is
+no budget flag for that figure.
+
 These are bytes, not tokens. A token count depends on the model, so mcpsnoop
 measures the figure that is exact and a budget is set in it. `--bytes-per-token`
 adds an estimate beside every byte count in these messages, for the ratio your
