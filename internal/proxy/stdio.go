@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/kerlenton/mcpsnoop/internal/jsonwire"
@@ -72,9 +73,18 @@ type StdioConfig struct {
 // already worked that way; pumpFrames and sseTap now match it.
 const maxFrameBytes = 16 << 20 // 16 MiB
 
+// stopGrace is how long the server gets to shut down between the SIGTERM that
+// passes a stop on and the kill. The TypeScript and Python SDKs kill the
+// wrapper 2 seconds after their own SIGTERM, so it has to be shorter than that,
+// or a server that ignores the signal would outlive the wrapper.
+const stopGrace = time.Second
+
 // RunStdio spawns the wrapped server and proxies stdio transparently between the
 // client (our stdin/stdout) and the server, observing every newline-delimited
 // JSON-RPC frame. It returns the server's exit code and any startup error.
+//
+// Cancelling ctx stops the server with a SIGTERM, and with a kill once stopGrace
+// has passed.
 //
 // Transparency contract. Bytes are forwarded verbatim and ordering is preserved,
 // observation is best-effort and never blocks or alters the data path.
@@ -95,6 +105,14 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 
 	cmd := exec.CommandContext(ctx, cfg.Command[0], cfg.Command[1:]...)
 	cmd.Env = os.Environ()
+	cmd.Cancel = func() error {
+		// Windows can send no signal but the kill, so it gets that at once.
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = stopGrace
 
 	srvStdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -209,7 +227,21 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 		})
 	}()
 
-	wg.Wait()
+	pumped := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(pumped)
+	}()
+	select {
+	case <-pumped:
+	case <-ctx.Done():
+		// A server started through a launcher, npx say, can leave a child holding
+		// its pipes open after the launcher is gone. cmd.Wait closes our ends.
+		select {
+		case <-pumped:
+		case <-time.After(stopGrace):
+		}
+	}
 	waitErr := cmd.Wait()
 	// A frame the server sent last can be waiting on a client frame read before
 	// it, whose pump is not awaited above. It reaches the sink before the caller
@@ -220,7 +252,9 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 	if errors.As(waitErr, &ee) {
 		return ee.ExitCode(), nil
 	}
-	if waitErr != nil {
+	// A server that exits 0 after being stopped is reported as the context's
+	// error, and it did exit 0.
+	if waitErr != nil && !errors.Is(waitErr, ctx.Err()) {
 		return 1, waitErr
 	}
 	return 0, nil

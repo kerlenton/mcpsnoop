@@ -131,6 +131,78 @@ func TestStdioReportsExitCodeWhenServerExitsWithClientIdle(t *testing.T) {
 	}
 }
 
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// TestStdioStopLetsTheServerShutDown cancels the context, which is what SIGTERM
+// and Ctrl-C do to the wrapper. The server gets a SIGTERM and a second to act on
+// it, its own exit code is the one reported, and neither a server that ignores
+// the signal nor a child left holding its pipes keeps the wrapper waiting.
+func TestStdioStopLetsTheServerShutDown(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		script string // prints one line once it is ready to be stopped
+		want   int
+		killed bool // only the kill after the grace ends it
+	}{
+		{name: "exits with its own code", script: `trap "exit 7" TERM; echo ready; while :; do sleep 0.05; done`, want: 7},
+		{name: "exits 0", script: `trap "exit 0" TERM; echo ready; while :; do sleep 0.05; done`, want: 0},
+		{name: "ignores the signal", script: `trap "" TERM; echo ready; while :; do sleep 0.05; done`, want: -1, killed: true},
+		{name: "leaves a child holding the pipes", script: `sleep 30 & echo ready; wait`, want: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocked := make(chan struct{})
+			defer close(blocked) // release the detached pump at test end
+			in := readerFunc(func([]byte) (int, error) { <-blocked; return 0, io.EOF })
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stopped := make(chan time.Time, 1)
+			out := writerFunc(func(p []byte) (int, error) {
+				select {
+				case stopped <- time.Now():
+					cancel()
+				default:
+				}
+				return len(p), nil
+			})
+
+			type result struct {
+				code int
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				code, err := RunStdio(ctx, StdioConfig{
+					Command:   []string{"sh", "-c", tc.script},
+					SessionID: "stop-test",
+					Sink:      &captureSink{},
+					In:        in,
+					Out:       out,
+					Err:       io.Discard,
+				})
+				done <- result{code, err}
+			}()
+
+			select {
+			case r := <-done:
+				if r.err != nil {
+					t.Fatalf("RunStdio after a stop: %v", r.err)
+				}
+				if r.code != tc.want {
+					t.Fatalf("exit code after a stop = %d, want %d", r.code, tc.want)
+				}
+				if took := time.Since(<-stopped); tc.killed && took < time.Second {
+					t.Fatalf("the server was killed %s after the stop, want at least 1s", took)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("RunStdio still had not returned 10s after the stop")
+			}
+		})
+	}
+}
+
 // TestParseRPCResponse checks response classification.
 func TestParseRPCResponse(t *testing.T) {
 	msg, ok := ParseRPC([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
