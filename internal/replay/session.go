@@ -334,9 +334,8 @@ func (e *engine) startStdio(ctx context.Context, cancel context.CancelFunc, opts
 			select {
 			case <-done:
 			case <-time.After(stopGrace):
-				// A server started through a launcher, npx say, can leave a child
-				// holding its pipes open after the launcher is killed, and the proxy
-				// then waits on them forever. The replay is over either way.
+				// The proxy stops the server within its own, shorter grace, so this
+				// is only a bound. The replay is over either way.
 			}
 		}
 		_ = outW.Close()
