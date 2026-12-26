@@ -45,6 +45,46 @@ func TestCarryNeverRenamesATool(t *testing.T) {
 	}
 }
 
+// TestCarryNeverRenamesAToolMentionedInText covers the other way a name reaches
+// a call. A name is never learned as a value, but an identifier inside a
+// result's text is learned as a token, since a client reads ids out of text
+// and sends them on. A tool name in that text, in a listing a tool returned or
+// in an error, was learned the same way, and the call that named it was
+// rewritten to whatever the server calls the tool now. The call went through
+// and the rename was hidden.
+func TestCarryNeverRenamesAToolMentionedInText(t *testing.T) {
+	recorded := `{"content":[{"type":"text","text":"Available tools: alpha, beta_num2"}]}`
+	replayed := `{"content":[{"type":"text","text":"Available tools: alpha, beta_num3"}]}`
+	for _, frame := range []string{
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"beta_num2","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"beta_num2","arguments":{}}}`,
+	} {
+		if got := carry(t, recorded, replayed, frame); got != frame {
+			t.Fatalf("a tool name was carried out of result text into the call:\n got %s\nwant %s", got, frame)
+		}
+	}
+	// An argument is the client's to send back, whatever it is called, so a
+	// value under an argument named name still moves with the server.
+	moved := carry(t, recorded, replayed,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"save","arguments":{"name":"beta_num2"}}}`)
+	if want := `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"save","arguments":{"name":"beta_num3"}}}`; moved != want {
+		t.Fatalf("an argument was left behind:\n got %s\nwant %s", moved, want)
+	}
+}
+
+// TestCarryLearnsNothingFromAnEmptyString. A recording made before a server
+// filled a field has the empty string where the server now puts a value.
+// Learned, it replaced every empty string in every later client frame, the
+// blank arguments a user leaves among them.
+func TestCarryLearnsNothingFromAnEmptyString(t *testing.T) {
+	frame := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"add","arguments":{"text":"","tag":"keep"}}}`
+	for _, recorded := range []string{`{"tools":[],"nextCursor":""}`, `{"content":[{"type":"text","text":""}]}`} {
+		if got := carry(t, recorded, `{"tools":[],"nextCursor":"c2"}`, frame); got != frame {
+			t.Fatalf("an empty recorded value was carried into %s:\n got %s", recorded, got)
+		}
+	}
+}
+
 // TestCarryLeavesDefinitionsAlone. Descriptions, titles, schemas, enum-like
 // statuses and metadata change between versions of a server without being
 // anything a client sends back, so nothing in them is learned.
