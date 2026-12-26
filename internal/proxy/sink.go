@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -76,7 +77,7 @@ func (s *AsyncSink) loop() {
 	for {
 		select {
 		case env := <-s.ch:
-			_ = enc.Encode(env) // best-effort, a write error must not crash the proxy
+			s.write(enc, env)
 		case <-s.quit:
 			// Drain what is already queued, then stop. s.ch is deliberately never
 			// closed, so a proxy goroutine still emitting during shutdown (e.g. an SSE
@@ -85,12 +86,27 @@ func (s *AsyncSink) loop() {
 			for {
 				select {
 				case env := <-s.ch:
-					_ = enc.Encode(env)
+					s.write(enc, env)
 				default:
 					return
 				}
 			}
 		}
+	}
+}
+
+// write records one envelope, or counts it. A frame the writer did not take is
+// a hole in the saved trace, which is what Dropped exists to say. The error used
+// to be dropped on the floor, and encoding/json keeps the first write error and
+// answers every Encode after it with the same one without writing again. One
+// failed write, a disk that filled or a pipe whose reader went away, therefore
+// ended the trace for the rest of the session while Dropped stayed at 0, so the
+// shim never said the capture was incomplete. The encoder is left as it is on
+// purpose: a failed write can leave half a line behind, and a frame written
+// after it would be read as that fragment's tail.
+func (s *AsyncSink) write(enc *json.Encoder, env Envelope) {
+	if err := enc.Encode(env); err != nil {
+		s.dropped.Add(1)
 	}
 }
 

@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"bytes"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -134,6 +136,37 @@ type blockingWriter struct {
 func (b *blockingWriter) Write(p []byte) (int, error) {
 	b.once.Do(func() { <-b.released })
 	return len(p), nil
+}
+
+// TestAsyncSinkCountsWhatTheWriterRefused. A frame the writer did not take is a
+// hole in the saved trace, and the loop used to drop that error on the floor.
+// encoding/json keeps the first write error and answers every Encode after it
+// without writing, so one failed write ended the trace for the rest of the
+// session. Dropped stayed at 0, the one message that says a capture cannot be
+// trusted never printed, and the run exited 0.
+func TestAsyncSinkCountsWhatTheWriterRefused(t *testing.T) {
+	w := &refusingWriter{}
+	s := NewAsyncSink(w, 8)
+	for i := 1; i <= 5; i++ {
+		s.Emit(Envelope{SessionID: "s", Seq: uint64(i)})
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.writes.Load(); got != 1 {
+		t.Fatalf("the writer saw %d writes, want the one that failed and none after it", got)
+	}
+	if got := s.Dropped(); got != 5 {
+		t.Fatalf("Dropped() = %d, want the 5 envelopes that never reached the file", got)
+	}
+}
+
+// refusingWriter fails every write, the way a full disk does.
+type refusingWriter struct{ writes atomic.Int32 }
+
+func (w *refusingWriter) Write(p []byte) (int, error) {
+	w.writes.Add(1)
+	return 0, errors.New("no space left on device")
 }
 
 // TestAsyncSinkCountsEveryLateEmitExactlyOnce. Counted is not the same as
