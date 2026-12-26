@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -136,6 +138,61 @@ func TestParseConfigMissingEquals(t *testing.T) {
 	}
 }
 
+// TestApplyConfigSaysWhenAFlagReplacesTheConfigsRedaction. A redaction flag
+// replaces the list the file names, and that used to happen in silence. With
+// `redact-key = "token,api_key"` in the file, `--redact-key project_token`
+// recorded the token and the api key in the clear and said nothing. The run
+// still scrubs by the flag alone, and now says what it is leaving out.
+func TestApplyConfigSaysWhenAFlagReplacesTheConfigsRedaction(t *testing.T) {
+	var (
+		label, traceFile       string
+		noTrace, redactSecrets bool
+		keys                   redactKeysFlag
+		values                 redactValuesFlag
+		paths                  redactPathsFlag
+	)
+	flags := func() *pflag.FlagSet {
+		fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+		fs.StringVar(&label, "label", "", "")
+		fs.StringVar(&traceFile, "trace-file", "", "")
+		fs.BoolVar(&noTrace, "no-trace", false, "")
+		fs.BoolVar(&redactSecrets, "redact-secrets", false, "")
+		fs.Var(&keys, "redact-key", "")
+		fs.Var(&values, "redact-value", "")
+		fs.Var(&paths, "redact-path", "")
+		return fs
+	}
+	cfg := config{RedactKeys: []string{"token", "api_key"}}
+	if err := cfg.RedactValues.Set("sk-[0-9]+"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.RedactPaths.Set("$.params.arguments.password"); err != nil {
+		t.Fatal(err)
+	}
+
+	fs := flags()
+	if err := fs.Set("redact-key", "project_token"); err != nil {
+		t.Fatal(err)
+	}
+	var warned bytes.Buffer
+	applyConfig(fs, cfg, true, &label, &traceFile, &noTrace, &redactSecrets, &keys, &values, &paths, &warned)
+	want := "mcpsnoop: --redact-key replaces redact-key from .mcpsnoop.toml (\"token\", \"api_key\"), which this run does not scrub by\n"
+	if warned.String() != want {
+		t.Fatalf("said %q, want %q", warned.String(), want)
+	}
+
+	// A flag beside a file that names nothing for it replaces nothing.
+	fs = flags()
+	if err := fs.Set("redact-path", "$.params.arguments.secret"); err != nil {
+		t.Fatal(err)
+	}
+	warned.Reset()
+	applyConfig(fs, config{}, true, &label, &traceFile, &noTrace, &redactSecrets, &keys, &values, &paths, &warned)
+	if warned.Len() != 0 {
+		t.Fatalf("said %q with nothing to replace", warned.String())
+	}
+}
+
 func TestApplyConfigUsesConfigWhenFlagNotSet(t *testing.T) {
 	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
 
@@ -164,7 +221,7 @@ func TestApplyConfigUsesConfigWhenFlagNotSet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths)
+	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths, io.Discard)
 
 	if *label != "filesystem" {
 		t.Fatalf("expected label %q, got %q", "filesystem", *label)
@@ -246,7 +303,7 @@ func TestApplyConfigExplicitFlagOverridesConfig(t *testing.T) {
 		Label: "from-config",
 	}
 
-	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths)
+	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths, io.Discard)
 
 	if *label != "cli" {
 		t.Fatalf("expected CLI value %q, got %q", "cli", *label)
@@ -275,7 +332,7 @@ func TestApplyConfigNoConfigFile(t *testing.T) {
 		RedactKeys:    []string{"token"},
 	}
 
-	applyConfig(fs, cfg, false, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths)
+	applyConfig(fs, cfg, false, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths, io.Discard)
 
 	if *label != "" {
 		t.Fatal("expected label to remain unchanged")
@@ -320,7 +377,7 @@ func TestApplyConfigExplicitFalseBoolOverridesConfig(t *testing.T) {
 		NoTrace: true,
 	}
 
-	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths)
+	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths, io.Discard)
 
 	if *noTrace {
 		t.Fatal("expected explicit --no-trace=false to override config")
@@ -345,7 +402,7 @@ func TestApplyConfigExplicitRedactKeyOverridesConfig(t *testing.T) {
 	}
 	cfg := config{RedactKeys: []string{"config-key"}}
 
-	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths)
+	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths, io.Discard)
 
 	if len(redactKeys) != 1 || redactKeys[0] != "cli-key" {
 		t.Fatalf("expected explicit redact-key to win, got %v", redactKeys)
@@ -374,7 +431,7 @@ func TestApplyConfigExplicitRedactPathOverridesConfig(t *testing.T) {
 	}
 	cfg := config{RedactPaths: configPaths}
 
-	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths)
+	applyConfig(fs, cfg, true, label, traceFile, noTrace, redactSecrets, &redactKeys, &redactValues, &redactPaths, io.Discard)
 
 	if got, want := redactPaths.String(), "$.cli.password"; got != want {
 		t.Fatalf("redact paths = %q, want %q", got, want)

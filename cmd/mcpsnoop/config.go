@@ -147,6 +147,9 @@ func parseConfig(r io.Reader) (config, error) {
 	return cfg, nil
 }
 
+// applyConfig fills in, from cfg, every setting the command line left at its
+// default. A flag given explicitly wins, and warn hears about the one case where
+// that takes something away with it.
 func applyConfig(
 	fs *pflag.FlagSet,
 	cfg config,
@@ -156,6 +159,7 @@ func applyConfig(
 	redactKeys *redactKeysFlag,
 	redactValues *redactValuesFlag,
 	redactPaths *redactPathsFlag,
+	warn io.Writer,
 ) {
 	if !ok {
 		return
@@ -187,5 +191,35 @@ func applyConfig(
 
 	if !fs.Changed("redact-path") {
 		*redactPaths = cfg.RedactPaths
+	}
+
+	// A redaction flag given explicitly replaces the list the file names, as
+	// every flag replaces what the file says, and until now that was silent.
+	// Naming one more key on the command line dropped the ones the file names,
+	// and the capture was scrubbed by neither. One line on the runs that do it
+	// says what it is leaving out.
+	replaced := func(flag string, rules []string) {
+		if len(rules) == 0 {
+			return
+		}
+		quoted := make([]string, len(rules))
+		for i, rule := range rules {
+			quoted[i] = strconv.Quote(rule)
+		}
+		fmt.Fprintf(warn, "mcpsnoop: --%s replaces %s from .mcpsnoop.toml (%s), which this run does not scrub by\n",
+			flag, flag, strings.Join(quoted, ", "))
+	}
+	if fs.Changed("redact-key") {
+		replaced("redact-key", cfg.RedactKeys)
+	}
+	if fs.Changed("redact-value") {
+		replaced("redact-value", cfg.RedactValues)
+	}
+	if fs.Changed("redact-path") {
+		paths := make([]string, len(cfg.RedactPaths))
+		for i, path := range cfg.RedactPaths {
+			paths[i] = path.String()
+		}
+		replaced("redact-path", paths)
 	}
 }
