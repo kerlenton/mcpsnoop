@@ -800,6 +800,11 @@ func TestTraceSinkStreamsCompletedCallToOTLP(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for live OTLP delivery")
 	}
+	// The file is written by the sink's own goroutine, so it is read once that
+	// goroutine is done. Reading before Close read whatever had landed by then.
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if data, err := os.ReadFile(traceFile); err != nil {
 		t.Fatal(err)
 	} else if len(data) == 0 {

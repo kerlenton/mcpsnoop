@@ -90,13 +90,15 @@ func TestBackfillPrimesMetricsIdentityForLiveReconnect(t *testing.T) {
 		})
 	}
 
+	// Both series, or the poll can stop between the hub's second and fourth
+	// live frames and read one.
 	var out strings.Builder
 	for range 100 {
 		out.Reset()
 		if err := collector.Write(&out); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(out.String(), `mcpsnoop_tool_calls_total{server="same"`) {
+		if strings.Count(out.String(), `mcpsnoop_tool_calls_total{server="same"`) == 2 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
