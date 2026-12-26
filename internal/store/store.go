@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kerlenton/mcpsnoop/internal/proxy"
+	"github.com/kerlenton/mcpsnoop/internal/wiretext"
 )
 
 // CallState is the lifecycle of a request/response pair.
@@ -983,7 +984,11 @@ func (s *Store) Ingest(e proxy.Envelope) EventView {
 		default:
 			if ev.mcpMethod != "" && msg.Method != "" && ev.mcpMethod != msg.Method &&
 				!unverifiableAfterRedaction(e.Redacted, ev.mcpMethod, msg.Method) {
-				ev.warning = appendWarning(ev.warning, "routing header Mcp-Method "+ev.mcpMethod+" disagrees with body method "+msg.Method)
+				// Both quoted only when they hold something that does not print as
+				// itself, for the reason on the Mcp-Name check below. An HTTP field
+				// value can carry an escape sequence, and so can a method spelled
+				// with one as a JSON escape.
+				ev.warning = appendWarning(ev.warning, "routing header Mcp-Method "+wiretext.OneLine(ev.mcpMethod)+" disagrees with body method "+wiretext.OneLine(msg.Method))
 				ev.mismatch = true
 			}
 			// Mcp-Name names the target operation (params.name for tools/call and
@@ -1024,8 +1029,8 @@ func (s *Store) Ingest(e proxy.Envelope) EventView {
 		if mv := metaProtocolVersion(msg.Params); mv != "" && mv != ev.mcpProtocolVersion &&
 			!unverifiableAfterRedaction(e.Redacted, mv, ev.mcpProtocolVersion) {
 			ev.warning = appendWarning(ev.warning,
-				"MCP-Protocol-Version header "+ev.mcpProtocolVersion+
-					" disagrees with _meta protocolVersion "+mv)
+				"MCP-Protocol-Version header "+wiretext.OneLine(ev.mcpProtocolVersion)+
+					" disagrees with _meta protocolVersion "+wiretext.OneLine(mv))
 			ev.mismatch = true
 		}
 	}

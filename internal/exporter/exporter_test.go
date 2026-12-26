@@ -66,6 +66,43 @@ func sampleLog(t *testing.T) string {
 	return path
 }
 
+// TestExportTextQuotesWhatAWireChose. The text export usually lands on a
+// terminal, and the README promises that an escape a capture carries never
+// reaches one. The frame title printed a method, a warning, a tool name and a
+// line of stderr as they arrived, so a server that wrote an OSC 52 to stderr
+// wrote the user's clipboard through `export -T text`. Quoting rather than
+// dropping keeps the value recoverable, and a printable value is unchanged.
+func TestExportTextQuotesWhatAWireChose(t *testing.T) {
+	now := time.Now()
+	st := store.New()
+	for i, env := range []proxy.Envelope{
+		{Direction: proxy.ClientToServer, Raw: json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"notifications/progress\u001b[31m","params":{}}`)},
+		{Direction: proxy.ClientToServer, MCPMethod: "tools/list", Raw: json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tool-\u001b[2J"}}`)},
+		{Direction: proxy.ServerToClient, Raw: json.RawMessage(`{"jsonrpc":"2.0","id":2,"result":{"content":[]}}`)},
+		{Direction: proxy.ServerStderr, Text: "canary \x1b]52;c;Y2FuYXJ5\x07"},
+	} {
+		env.SessionID, env.ServerLabel, env.Seq, env.TS = "s1", "srv", uint64(i+1), now
+		st.Ingest(env)
+	}
+	out, err := Build(st, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := Write(&buf, out, Options{Format: FormatText}); err != nil {
+		t.Fatal(err)
+	}
+	text := buf.String()
+	if strings.ContainsRune(text, '\x1b') {
+		t.Fatalf("the text export carries an escape sequence a peer sent:\n%s", text)
+	}
+	for _, want := range []string{`progress\u001b[31m`, `tool-\u001b[2J`, `canary \x1b]52;c;Y2FuYXJ5\a`, "disagrees with body method"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the text export lost %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestBuildCorrelatedExport(t *testing.T) {
 	st, id, err := LoadFile(sampleLog(t))
 	if err != nil {
