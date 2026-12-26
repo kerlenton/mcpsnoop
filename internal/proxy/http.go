@@ -36,7 +36,9 @@ type HTTPConfig struct {
 // RunHTTP runs a reverse proxy in front of an MCP streamable-HTTP server,
 // observing every JSON-RPC frame in both directions (plain JSON responses and
 // text/event-stream SSE) while forwarding traffic transparently. It blocks
-// until ctx is cancelled.
+// until ctx is cancelled, then gives the exchanges in flight two seconds to
+// finish and returns. A stream still open after that is cut, and what it had
+// not sent by then is not recorded.
 func RunHTTP(ctx context.Context, cfg HTTPConfig) error {
 	handler, err := NewHTTPHandler(cfg)
 	if err != nil {
@@ -44,15 +46,34 @@ func RunHTTP(ctx context.Context, cfg HTTPConfig) error {
 	}
 
 	srv := &http.Server{Addr: cfg.Listen, Handler: handler}
+	// serving ends when Serve returns for any reason, so the goroutine below
+	// stops waiting on ctx for a listener that never came up.
+	serving := make(chan struct{})
+	shut := make(chan struct{})
 	go func() {
-		<-ctx.Done()
+		defer close(shut)
+		select {
+		case <-ctx.Done():
+		case <-serving:
+			return
+		}
+		// Background, since ctx is already done and the exchanges in flight need
+		// its deadline to be one they can outlive.
 		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)
 	}()
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	serveErr := srv.ListenAndServe()
+	close(serving)
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
 	}
+	// Serve returns as soon as Shutdown has closed the listener. Shutdown itself
+	// is still holding the door for the exchanges in flight, and that grace is
+	// the whole of it: returning here let the caller close the sink under a
+	// handler that was still recording, and a stream cut by that lost its tail
+	// to a sink that had stopped counting.
+	<-shut
 	return nil
 }
 
