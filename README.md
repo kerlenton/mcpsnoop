@@ -88,7 +88,7 @@ Everything below works on a capture, live or saved.
 | fail on errors, invalid frames and protocol warnings | `mcpsnoop check capture.jsonl` |
 | compare two sessions | `mcpsnoop diff before.jsonl after.jsonl --exit-code` |
 
-A replay sends the client's side of a recording to the server and compares what came back with the recording. A tool removed or changed, a call that fails or goes unanswered, or one that got notably slower is a regression. No model and no API key run. [Using mcpsnoop](docs/USING.md) has the keys, the filters, replay, and what each command does.
+A replay sends the client's side of a recording to the server and compares what came back with the recording. A tool removed or changed, a call that fails or goes unanswered, or one that got notably slower is a regression. No model and no API key run. [Using mcpsnoop](docs/USING.md) has the keys, the filters, replay, and what each command does, and [From a failing call to a regression test](docs/DEBUGGING.md) walks the whole path: capture, find the call, cut it down, redact it, and turn it into the test.
 
 Every request also becomes a span that follows the [OpenTelemetry semantic conventions for MCP](https://github.com/open-telemetry/semantic-conventions-genai/tree/main/model/mcp), and live tool metrics for Prometheus are one flag away. Both are in [docs/OPENTELEMETRY.md](docs/OPENTELEMETRY.md).
 

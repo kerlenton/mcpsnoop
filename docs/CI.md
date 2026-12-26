@@ -110,6 +110,9 @@ mcpsnoop check replayed.jsonl
 To record, put mcpsnoop in front of the server in your client's configuration,
 `mcpsnoop --label notes -- node dist/index.js`, use the server the way you want
 covered, and copy the session log into the repository.
+[From a failing call to a regression test](DEBUGGING.md) walks the whole path
+for one reported failure: finding the call, cutting the capture down to it,
+taking out what cannot be shared, and choosing the recording the job replays.
 [Review past sessions](POST_MORTEM.md) says where the log is. Read it before
 you commit it, since it holds every argument and every result of that session.
 A recording made with redaction on replays its placeholders to the server, so
