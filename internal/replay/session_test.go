@@ -461,6 +461,75 @@ func TestReplaySkipsWhatItIsToldTo(t *testing.T) {
 	}
 }
 
+// TestReplayKeepsTheOrderAHeldBackFrameKept. Each client frame goes out after
+// what it followed in the recording, and a frame that was held back dropped
+// that on the floor along with itself. Its wait went with it, so the frame
+// after it went out at once, before the answer the held-back one had followed,
+// and with a value that answer had not handed out yet. --skip-tool and
+// --read-only then turned a session that would have worked into a failure the
+// server had nothing to do with.
+func TestReplayKeepsTheOrderAHeldBackFrameKept(t *testing.T) {
+	rec := baseRecording(t).
+		client(1*time.Second, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_note","arguments":{"text":"x"}}}`).
+		server(1010*time.Millisecond, `{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"Created note n-old1."}]}}`).
+		client(2*time.Second, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slow","arguments":{"ms":10}}}`).
+		server(2010*time.Millisecond, `{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"slept"}]}}`).
+		client(3*time.Second, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_note","arguments":{"id":"n-old1"}}}`).
+		server(3010*time.Millisecond, `{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"x"}]}}`).
+		load()
+
+	sink, report := replayAgainst(t, rec, SessionOptions{SkipTools: []string{"slow"}})
+	if len(report.Skipped) != 1 || !strings.Contains(report.Skipped[0], "skipped tool call") {
+		t.Fatalf("skipped = %v", report.Skipped)
+	}
+	// The replayed server hands out its own note id. get_note can only be
+	// asking by it if it waited for create_note's answer, as it did when
+	// recorded, with the held-back call out of the way.
+	if got := sink.answerTo(t, "tools/call", "get_note"); strings.Contains(got, "isError") || !strings.Contains(got, `"text":"x"`) {
+		t.Fatalf("get_note = %s, want the note back", got)
+	}
+	if missing := report.Missing; len(missing) != 0 {
+		t.Fatalf("missing = %v", missing)
+	}
+}
+
+// TestReplayHoldsBackWhatAHeldBackCallRaised. A request the server raised while
+// a held-back call was the only one waiting, a question to the user say, only
+// made sense after that call. The replay used to wait a full wait for it and
+// then blame the server for never sending what the replay itself had prevented.
+func TestReplayHoldsBackWhatAHeldBackCallRaised(t *testing.T) {
+	rec := baseRecording(t).
+		client(1*time.Second, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask","arguments":{}}}`).
+		server(1010*time.Millisecond, `{"jsonrpc":"2.0","id":"q-old1","method":"elicitation/create","params":{"message":"sure?","requestedSchema":{"type":"object","properties":{}}}}`).
+		client(2*time.Second, `{"jsonrpc":"2.0","id":"q-old1","result":{"action":"accept","content":{}}}`).
+		server(2010*time.Millisecond, `{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"the user said accept"}]}}`).
+		client(3*time.Second, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`).
+		server(3010*time.Millisecond, `{"jsonrpc":"2.0","id":3,"result":{"tools":[]}}`).
+		load()
+
+	const wait = 2 * time.Second
+	started := time.Now()
+	sink, report := replayAgainst(t, rec, SessionOptions{SkipTools: []string{"ask"}, Wait: wait})
+	if len(report.Missing) != 0 {
+		t.Fatalf("the replay reported %v, which its own held-back call prevented", report.Missing)
+	}
+	if elapsed := time.Since(started); elapsed >= wait {
+		t.Fatalf("the replay took %v, so it waited out the %v for a question it prevented", elapsed, wait)
+	}
+	if len(sink.clientFrames("elicitation/create")) != 0 {
+		t.Fatal("the replay answered a question the server never asked")
+	}
+	want := []string{"skipped tool call", "the call that raised the elicitation/create it answers was held back"}
+	if len(report.Skipped) != len(want) {
+		t.Fatalf("skipped = %v, want %d lines", report.Skipped, len(want))
+	}
+	for i, line := range want {
+		if !strings.Contains(report.Skipped[i], line) {
+			t.Fatalf("skipped[%d] = %q, want it to say %q", i, report.Skipped[i], line)
+		}
+	}
+}
+
 // TestReplayReportsAnswersThatNeverCame. A call the recording got an answer to
 // and the server under test never answers is reported once, after one wait,
 // and the replay goes on.
