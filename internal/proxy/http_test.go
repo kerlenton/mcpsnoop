@@ -51,7 +51,7 @@ func (r *slowByteReader) Close() error { return nil }
 func TestBodyTapConcurrentReadAndClose(t *testing.T) {
 	var count atomic.Int32
 	tap := newBodyTap(&slowByteReader{data: bytes.Repeat([]byte("x"), 400), delay: 20 * time.Microsecond}, 10,
-		func([]byte, bool) { count.Add(1) })
+		func([]byte, bool, bool) { count.Add(1) })
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -106,7 +106,7 @@ func (r *parkedReader) Close() error { return nil }
 func TestBodyTapNeverReadsBesideAReader(t *testing.T) {
 	r := &parkedReader{release: make(chan struct{}), data: []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)}
 	var fired atomic.Int32
-	tap := newBodyTap(r, 1024, func([]byte, bool) { fired.Add(1) })
+	tap := newBodyTap(r, 1024, func([]byte, bool, bool) { fired.Add(1) })
 
 	readerDone := make(chan struct{})
 	go func() {
@@ -158,7 +158,7 @@ func TestBodyTapForwardsFullyAndBoundsObservation(t *testing.T) {
 	run := func(t *testing.T, rc io.ReadCloser, input []byte, cap int, wantTrunc bool) {
 		var observed []byte
 		var truncated bool
-		tap := newBodyTap(rc, cap, func(o []byte, tr bool) {
+		tap := newBodyTap(rc, cap, func(o []byte, tr, _ bool) {
 			observed = append([]byte(nil), o...)
 			truncated = tr
 		})
@@ -535,7 +535,7 @@ func TestHTTPProxySSE(t *testing.T) {
 
 func TestSSETapMultiChunk(t *testing.T) {
 	var got []string
-	tap := newSSETap(io.NopCloser(strings.NewReader("")), maxFrameBytes, func(d []byte, _ bool) { got = append(got, string(d)) })
+	tap := newSSETap(io.NopCloser(strings.NewReader("")), maxFrameBytes, func(d []byte, _, _ bool) { got = append(got, string(d)) })
 	// Feed split across arbitrary chunk boundaries.
 	for _, chunk := range []string{"data: {\"a\":", "1}\n", "\nda", "ta: {\"b\":2}\n\n"} {
 		tap.feed([]byte(chunk))
@@ -547,7 +547,7 @@ func TestSSETapMultiChunk(t *testing.T) {
 
 func TestSSETapMultilineData(t *testing.T) {
 	var got []string
-	tap := newSSETap(io.NopCloser(strings.NewReader("")), maxFrameBytes, func(d []byte, _ bool) { got = append(got, string(d)) })
+	tap := newSSETap(io.NopCloser(strings.NewReader("")), maxFrameBytes, func(d []byte, _, _ bool) { got = append(got, string(d)) })
 
 	tap.feed([]byte("data: first line\ndata: second line\n\n"))
 
@@ -568,7 +568,7 @@ func TestSSETapFlagsTruncated(t *testing.T) {
 
 	var observed []byte
 	var truncated bool
-	tap := newSSETap(io.NopCloser(strings.NewReader("")), observeCap, func(d []byte, tr bool) {
+	tap := newSSETap(io.NopCloser(strings.NewReader("")), observeCap, func(d []byte, tr, _ bool) {
 		observed = append([]byte(nil), d...)
 		truncated = tr
 	})
@@ -590,7 +590,7 @@ func TestSSETapKeepsAWholeEventUnflagged(t *testing.T) {
 
 	var observed []byte
 	var truncated bool
-	tap := newSSETap(io.NopCloser(strings.NewReader("")), maxFrameBytes, func(d []byte, tr bool) {
+	tap := newSSETap(io.NopCloser(strings.NewReader("")), maxFrameBytes, func(d []byte, tr, _ bool) {
 		observed = append([]byte(nil), d...)
 		truncated = tr
 	})
@@ -973,6 +973,111 @@ func TestHTTPRecordsAClientThatLeftBeforeItsAnswer(t *testing.T) {
 				t.Fatalf("recorded %d departures, want one: %+v", len(left), sink.byDir(ClientToServer))
 			case tc.abandoned && (len(left[0].Raw) != 0 || left[0].Exchange == 0 || left[0].MCPProtocolVersion != "2026-07-28"):
 				t.Fatalf("the departure should name the exchange and carry no frame: %+v", left[0])
+			}
+		})
+	}
+}
+
+// TestHTTPDoesNotRecordAFrameACutStreamNeverFinished. On 2026-07-28 a client over
+// HTTP cancels by closing the stream its answer is coming on. A stream cut
+// inside an event, or inside a body, leaves a fragment the client never got as
+// one frame, and the taps used to hand it on as one. Not valid JSON, it read as
+// an invalid frame on the protocol channel, which is a warning, and a warning
+// fails a default check on a session that was clean. The departure is what
+// describes that exchange. An answer the target itself ended inside a frame is
+// the server's doing, and is recorded as it always was.
+func TestHTTPDoesNotRecordAFrameACutStreamNeverFinished(t *testing.T) {
+	const (
+		request  = `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"slow"}}`
+		fragment = `{"jsonrpc":"2.0","id":7,"result":{"conte`
+	)
+	cases := []struct {
+		name        string
+		contentType string
+		prefix      string // the SSE field before the fragment, none for a plain body
+		clientCuts  bool   // the client closes the stream; otherwise the target ends it
+		recorded    bool   // whether the fragment is a frame in the capture
+		departures  int    // how many times the client's leaving is recorded
+	}{
+		// A stream the client closes before the answer passed is a departure. A
+		// plain body is the whole answer as far as the headers go, so the exchange
+		// is answered and the client leaving it is nothing to give up on.
+		{name: "an event the client cut", contentType: "text/event-stream", prefix: "data: ", clientCuts: true, departures: 1},
+		{name: "a body the client cut", contentType: "application/json", clientCuts: true},
+		{name: "an event the target ended", contentType: "text/event-stream", prefix: "data: ", recorded: true},
+		{name: "a body the target ended", contentType: "application/json", recorded: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			release := make(chan struct{})
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", tc.contentType)
+				fmt.Fprint(w, tc.prefix+fragment)
+				w.(http.Flusher).Flush()
+				if tc.clientCuts {
+					<-release
+				}
+			}))
+			defer backend.Close()
+			target, _ := url.Parse(backend.URL)
+			sink := &captureSink{}
+			proxied := httpProxyHandler(target, emitterTo(sink))
+			done := make(chan struct{})
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(done)
+				proxied.ServeHTTP(w, r)
+			}))
+			// Released before either server closes, since Close waits for every
+			// handler, and on a failure the proxy's can still be waiting on the
+			// target's, which waits on this.
+			defer close(release)
+			defer front.Close()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, front.URL, strings.NewReader(request))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			// The fragment has come through before anything is cut or ended.
+			if got, err := io.ReadAll(io.LimitReader(resp.Body, int64(len(tc.prefix+fragment)))); err != nil || string(got) != tc.prefix+fragment {
+				t.Fatalf("the client read %q, %v, want the fragment", got, err)
+			}
+			if tc.clientCuts {
+				cancel()
+			} else if _, err := io.ReadAll(resp.Body); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the proxy never finished the exchange")
+			}
+
+			var fragments, departures int
+			for _, env := range sink.envs {
+				switch {
+				case env.Abandoned:
+					departures++
+				case env.Direction == ServerToClient && strings.Contains(string(env.Raw), "conte"):
+					fragments++
+				}
+			}
+			if departures != tc.departures {
+				t.Fatalf("recorded %d departures, want %d: %+v", departures, tc.departures, sink.byDir(ClientToServer))
+			}
+			if tc.recorded && fragments != 1 {
+				t.Fatalf("the fragment is in %d frames, want the one the target ended inside it", fragments)
+			}
+			if !tc.recorded && fragments != 0 {
+				t.Fatalf("recorded %d frame(s) the client never got whole: %+v", fragments, sink.byDir(ServerToClient))
 			}
 		})
 	}
