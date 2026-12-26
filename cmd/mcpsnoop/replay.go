@@ -218,7 +218,7 @@ func runReplay(cmd *cobra.Command, args []string, opts *replayOptions) error {
 		}
 		return fail("%v", replayErr)
 	}
-	if dropped := fileSink.Dropped(); dropped > 0 {
+	if dropped := fileSink.Dropped() + uint64(report.Unrecorded); dropped > 0 {
 		fmt.Fprintf(stderr, "mcpsnoop replay: dropped %d envelope(s), the replayed capture is incomplete\n", dropped)
 	}
 

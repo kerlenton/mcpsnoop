@@ -79,6 +79,16 @@ const maxFrameBytes = 16 << 20 // 16 MiB
 // or a server that ignores the signal would outlive the wrapper.
 const stopGrace = time.Second
 
+// StdioResult is how a stdio run ended.
+type StdioResult struct {
+	// ExitCode is the server's own exit code, -1 when a signal ended it.
+	ExitCode int
+	// Unrecorded is how many frames the pumps read and the run ended without
+	// recording. Only a stop leaves any, and Unrecorded says so rather than
+	// letting a capture that is short read as whole.
+	Unrecorded int
+}
+
 // RunStdio spawns the wrapped server and proxies stdio transparently between the
 // client (our stdin/stdout) and the server, observing every newline-delimited
 // JSON-RPC frame. It returns the server's exit code and any startup error.
@@ -86,11 +96,22 @@ const stopGrace = time.Second
 // Cancelling ctx stops the server with a SIGTERM, and with a kill once stopGrace
 // has passed.
 //
+// The shutdown contract. Without a stop the run ends when the server has closed
+// its stdout and stderr and every frame read from them has reached the sink. A
+// stop bounds that. The server gets stopGrace to exit and close its pipes by
+// itself, after which this side of them is closed and the pumps get stopGrace
+// again. A pump still running then is held by the writer it forwards to, and
+// nothing here can interrupt a writer or wait it out, so the run ends without
+// it. The frame it had read is not in the capture and counts in Unrecorded,
+// and nothing the pumps settle after the return reaches the sink, so a caller
+// can close it and read a drop count that is final. What the server wrote past
+// the moment its pipes were closed is not captured at all.
+//
 // Transparency contract. Bytes are forwarded verbatim and ordering is preserved,
 // observation is best-effort and never blocks or alters the data path.
-func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
+func RunStdio(ctx context.Context, cfg StdioConfig) (StdioResult, error) {
 	if len(cfg.Command) == 0 {
-		return 1, errors.New("proxy: empty command")
+		return StdioResult{ExitCode: 1}, errors.New("proxy: empty command")
 	}
 	in := orReader(cfg.In, os.Stdin)
 	out := orWriter(cfg.Out, os.Stdout)
@@ -116,19 +137,19 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 
 	srvStdin, err := cmd.StdinPipe()
 	if err != nil {
-		return 1, err
+		return StdioResult{ExitCode: 1}, err
 	}
 	srvStdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return 1, err
+		return StdioResult{ExitCode: 1}, err
 	}
 	srvStderr, err := cmd.StderrPipe()
 	if err != nil {
-		return 1, err
+		return StdioResult{ExitCode: 1}, err
 	}
 
 	if err := cmd.Start(); err != nil {
-		return 1, err
+		return StdioResult{ExitCode: 1}, err
 	}
 
 	// rec numbers every frame and hands it to the sink under one lock, in the
@@ -243,21 +264,32 @@ func RunStdio(ctx context.Context, cfg StdioConfig) (exitCode int, err error) {
 		}
 	}
 	waitErr := cmd.Wait()
-	// A frame the server sent last can be waiting on a client frame read before
-	// it, whose pump is not awaited above. It reaches the sink before the caller
-	// closes it.
-	rec.flush(time.Second)
+	var unrecorded int
+	select {
+	case <-pumped:
+		// A frame the server sent last can be waiting on a client frame read before
+		// it, whose pump is not awaited above. It reaches the sink before the caller
+		// closes it.
+		rec.flush(time.Second)
+	case <-time.After(stopGrace):
+		// Wait has closed this side of the pipes, so a pump still running is
+		// blocked writing to the client or to stderr. Nothing can interrupt that
+		// and the stop has to stay bounded, so the run ends with the frame it
+		// holds left out of the capture, which abandon says rather than drops
+		// silently.
+	}
+	unrecorded = rec.abandon()
 
 	var ee *exec.ExitError
 	if errors.As(waitErr, &ee) {
-		return ee.ExitCode(), nil
+		return StdioResult{ExitCode: ee.ExitCode(), Unrecorded: unrecorded}, nil
 	}
 	// A server that exits 0 after being stopped is reported as the context's
 	// error, and it did exit 0.
 	if waitErr != nil && !errors.Is(waitErr, ctx.Err()) {
-		return 1, waitErr
+		return StdioResult{ExitCode: 1, Unrecorded: unrecorded}, waitErr
 	}
-	return 0, nil
+	return StdioResult{Unrecorded: unrecorded}, nil
 }
 
 // pumpFrames copies src->dst losslessly while splitting on newlines for
@@ -596,6 +628,10 @@ type recorder struct {
 	emitted uint64               // every place below this is settled
 	seq     uint64               // the last Seq handed to the sink
 	settled map[uint64]*Envelope // places settled out of turn, nil for one let go
+	// finished is set when the run gave up on the pumps. Nothing a pump settles
+	// from then on reaches the sink, so the caller can close it and read a drop
+	// count that is final.
+	finished bool
 }
 
 // place is a frame's position in the capture and the time it was read.
@@ -609,7 +645,9 @@ func newRecorder(sink Sink) *recorder {
 }
 
 // take hands out the next place. Every place taken has to be settled, by fill or
-// drop, or no frame after it reaches the sink.
+// drop, or no frame after it reaches the sink. After abandon it still hands one
+// out, since a pump that has not noticed the end keeps taking, and nothing
+// settles there.
 func (r *recorder) take() place {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -636,20 +674,61 @@ func (r *recorder) drop(p place) {
 func (r *recorder) settle(p place, env *Envelope) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.finished {
+		return
+	}
 	r.settled[p.n] = env
-	for {
-		next, ok := r.settled[r.emitted]
+	r.drain()
+}
+
+// drain emits every frame now in turn, and returns at the first place still
+// outstanding.
+func (r *recorder) drain() {
+	for r.emitted < r.next {
+		env, ok := r.settled[r.emitted]
 		if !ok {
 			return
 		}
 		delete(r.settled, r.emitted)
 		r.emitted++
-		if next != nil {
-			r.seq++
-			next.Seq = r.seq
-			r.sink.Emit(*next)
-		}
+		r.emit(env)
 	}
+}
+
+func (r *recorder) emit(env *Envelope) {
+	if env == nil {
+		return
+	}
+	r.seq++
+	env.Seq = r.seq
+	r.sink.Emit(*env)
+}
+
+// abandon gives up on the pumps and walks the places still outstanding, in
+// order. A frame settled behind one that was never settled goes out, and the
+// place that was never settled takes a Seq and no envelope, the way a frame a
+// full sink dropped does, so a reader of the capture sees a frame is missing
+// wherever another follows it. A pump holds such a place only between reading a
+// line and settling it, so it is a frame that was read and, the run having been
+// stopped, not recorded. It returns how many were left that way.
+func (r *recorder) abandon() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.finished = true
+	left := 0
+	for r.emitted < r.next {
+		var env *Envelope
+		if settled, ok := r.settled[r.emitted]; ok {
+			delete(r.settled, r.emitted)
+			env = settled
+		} else {
+			r.seq++
+			left++
+		}
+		r.emitted++
+		r.emit(env)
+	}
+	return left
 }
 
 // flush waits, for at most patience, until every place taken so far is settled.

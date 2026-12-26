@@ -1121,11 +1121,11 @@ func TestRoundTrip(t *testing.T) {
 
 	origSink := &collectSink{}
 	var origOut bytes.Buffer
-	if code, err := proxy.RunStdio(ctx, proxy.StdioConfig{
+	if run, err := proxy.RunStdio(ctx, proxy.StdioConfig{
 		Command: []string{deterministicBin}, Label: "rt", SessionID: "rt-orig",
 		Sink: origSink, In: strings.NewReader(script), Out: &origOut, Err: &bytes.Buffer{},
-	}); err != nil || code != 0 {
-		t.Fatalf("original run: code=%d err=%v", code, err)
+	}); err != nil || run.ExitCode != 0 {
+		t.Fatalf("original run: code=%d err=%v", run.ExitCode, err)
 	}
 	origJSONL := origSink.jsonl()
 	if len(origJSONL) == 0 {
@@ -1165,11 +1165,11 @@ func TestRoundTrip(t *testing.T) {
 	replaySink := &collectSink{}
 	var replayOut bytes.Buffer
 	helper := []string{os.Args[0], "-test.run=TestMockHelperProcess"}
-	if code, err := proxy.RunStdio(ctx, proxy.StdioConfig{
+	if run, err := proxy.RunStdio(ctx, proxy.StdioConfig{
 		Command: helper, Label: "rt", SessionID: "rt-replay",
 		Sink: replaySink, In: strings.NewReader(script), Out: &replayOut, Err: &bytes.Buffer{},
-	}); err != nil || code != 0 {
-		t.Fatalf("replay run: code=%d err=%v", code, err)
+	}); err != nil || run.ExitCode != 0 {
+		t.Fatalf("replay run: code=%d err=%v", run.ExitCode, err)
 	}
 
 	before, err := buildExport(origJSONL, "orig")

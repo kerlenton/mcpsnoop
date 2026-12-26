@@ -166,6 +166,10 @@ type SessionReport struct {
 	ServerExited bool
 	// ExitCode is the server's own, once it has stopped.
 	ExitCode int
+	// Unrecorded is how many frames the proxy read and its run ended without
+	// recording, which over stdio only a stop causes. They are missing from the
+	// replayed capture, so a caller reporting drops counts them with its own.
+	Unrecorded int
 }
 
 // slot is one client request: what the recording got for it, and what the
@@ -287,6 +291,7 @@ func ReplaySession(ctx context.Context, rec *Recording, opts SessionOptions) (Se
 		return e.report, fmt.Errorf("replay: %w", e.startErr)
 	}
 	e.report.ExitCode = e.exitCode
+	e.report.Unrecorded = e.unrecorded
 	return e.report, nil
 }
 
@@ -301,7 +306,7 @@ func (e *engine) startStdio(ctx context.Context, cancel context.CancelFunc, opts
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		code, err := proxy.RunStdio(ctx, proxy.StdioConfig{
+		run, err := proxy.RunStdio(ctx, proxy.StdioConfig{
 			Command:   opts.Command,
 			Label:     opts.Label,
 			SessionID: opts.SessionID,
@@ -312,7 +317,8 @@ func (e *engine) startStdio(ctx context.Context, cancel context.CancelFunc, opts
 		})
 		e.mu.Lock()
 		e.exited = true
-		e.exitCode = code
+		e.exitCode = run.ExitCode
+		e.unrecorded = run.Unrecorded
 		e.startErr = err
 		e.cond.Broadcast()
 		e.mu.Unlock()
@@ -334,8 +340,9 @@ func (e *engine) startStdio(ctx context.Context, cancel context.CancelFunc, opts
 			select {
 			case <-done:
 			case <-time.After(stopGrace):
-				// The proxy stops the server within its own, shorter grace, so this
-				// is only a bound. The replay is over either way.
+				// The proxy stops the server and gives up on its pipes within
+				// its own, shorter grace, so this is only a bound. The replay
+				// is over either way.
 			}
 		}
 		_ = outW.Close()
@@ -588,7 +595,9 @@ type engine struct {
 	report   SessionReport
 	exited   bool
 	exitCode int
-	startErr error
+	// unrecorded is what the proxy's run left out of the capture, for Unrecorded.
+	unrecorded int
+	startErr   error
 }
 
 // read follows the server's side of the session.
