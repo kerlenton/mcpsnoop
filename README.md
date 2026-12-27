@@ -107,7 +107,7 @@ permissions:
   contents: read
 
 steps:
-  - uses: kerlenton/mcpsnoop@v0.31.0
+  - uses: kerlenton/mcpsnoop@v0.32.0
     with:
       session: artifacts/session.jsonl
 ```
@@ -116,7 +116,7 @@ No capture to hand? Record one session with your own client once, commit it, and
 
 ```yaml
 steps:
-  - uses: kerlenton/mcpsnoop@v0.31.0
+  - uses: kerlenton/mcpsnoop@v0.32.0
     with:
       replay: tests/mcp/claude-code-session.jsonl
       server: node dist/index.js
@@ -169,7 +169,7 @@ permissions:
   contents: read
 
 steps:
-  - uses: kerlenton/mcpsnoop@v0.31.0
+  - uses: kerlenton/mcpsnoop@v0.32.0
     with:
       session: artifacts/session.jsonl
 ```
