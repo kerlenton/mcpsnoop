@@ -329,7 +329,7 @@ func mcpParamHeaders(header http.Header) []MCPParamHeader {
 type bodyTap struct {
 	rc     io.ReadCloser
 	cap    int
-	onDone func(observed []byte, truncated bool)
+	onDone func(observed []byte, truncated, complete bool)
 
 	// readMu is held across every read of rc, so Close reading a body nobody has
 	// started on can never run beside a reader. Close only ever tries it, since a
@@ -352,7 +352,7 @@ type bodyTap struct {
 	ended bool
 }
 
-func newBodyTap(rc io.ReadCloser, cap int, onDone func([]byte, bool)) *bodyTap {
+func newBodyTap(rc io.ReadCloser, cap int, onDone func(observed []byte, truncated, complete bool)) *bodyTap {
 	return &bodyTap{rc: rc, cap: cap, onDone: onDone}
 }
 
@@ -436,8 +436,12 @@ func (t *bodyTap) finish() {
 	t.done = true
 	observed := append([]byte(nil), t.buf.Bytes()...)
 	truncated := t.cut
+	// complete says the body ran to its end. One a reader abandoned or lost
+	// midway holds a fragment of whatever frame was being sent, and the caller
+	// decides whether that fragment is a frame anybody was sent.
+	complete := t.ended
 	t.mu.Unlock()
-	t.onDone(observed, truncated)
+	t.onDone(observed, truncated, complete)
 }
 
 // observeBody emits the observed copy of a body. A truncated copy is incomplete,
@@ -545,12 +549,29 @@ func httpProxyHandler(target *url.URL, emit func(Direction, []byte, route)) http
 			if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
 				return nil
 			}
+			// The request the proxy sent, whose context ends when the client's does or
+			// when mcpsnoop shuts down, and at no other time. It is how a stream the
+			// client cut is told from one the target lost.
+			outbound := resp.Request
+			clientLeft := func() bool {
+				return outbound != nil && outbound.Context().Err() != nil
+			}
 			if stream {
 				// Streaming case, tap SSE data frames as bytes flow to the client. The
 				// answer is one event among them, and until it passes the request is
 				// still open, which is what the client closing the stream ends.
 				watched := st.watch(emit)
-				tap := newSSETap(resp.Body, maxFrameBytes, func(data []byte, truncated bool) {
+				tap := newSSETap(resp.Body, maxFrameBytes, func(data []byte, truncated, complete bool) {
+					// An event the client cut off in the middle never reached it as one,
+					// so it is not a frame the server sent. Recorded anyway, the fragment
+					// read as an invalid frame on the protocol channel, which is a
+					// warning, and a warning fails a default check on a session that was
+					// clean. The departure is what describes this exchange, and the
+					// handler records that below. A stream the target lost mid-event is
+					// the server's doing and is recorded as it always was.
+					if !complete && clientLeft() {
+						return
+					}
 					r := rt
 					if truncated {
 						// A cut event is a fragment, so it is emitted whole and flagged
@@ -571,7 +592,14 @@ func httpProxyHandler(target *url.URL, emit func(Direction, []byte, route)) http
 			// Plain JSON case. Stream the body through a tap that copies at most
 			// maxFrameBytes for observation, so it is never buffered whole. The body
 			// passes through unchanged, so Content-Length stays correct with no rewrite.
-			resp.Body = newBodyTap(resp.Body, maxFrameBytes, func(observed []byte, truncated bool) {
+			resp.Body = newBodyTap(resp.Body, maxFrameBytes, func(observed []byte, truncated, complete bool) {
+				if !complete && clientLeft() && len(observed) > 0 {
+					// Same as an event above: the client left inside the body, so it
+					// never got this frame. The status still did reach it, and a status
+					// with no message of its own is worth a frame on its own.
+					observeBody(emit, ServerToClient, nil, false, rt)
+					return
+				}
 				observeBody(emit, ServerToClient, observed, truncated, rt)
 			})
 			return nil
@@ -627,9 +655,14 @@ func httpProxyHandler(target *url.URL, emit func(Direction, []byte, route)) http
 				trace:  traceContextOf(r.Header),
 			}
 			// Same streaming tap for the request body, so a large upload is forwarded
-			// without being held in memory whole.
+			// without being held in memory whole. A client that leaves before it has
+			// sent the whole request leaves a fragment that no server read as a
+			// frame, so the fragment is not recorded as one.
 			watched := st.watch(emit)
-			r.Body = newBodyTap(r.Body, maxFrameBytes, func(observed []byte, truncated bool) {
+			r.Body = newBodyTap(r.Body, maxFrameBytes, func(observed []byte, truncated, complete bool) {
+				if !complete && r.Context().Err() != nil {
+					return
+				}
 				observeBody(watched, ClientToServer, observed, truncated, rt)
 			})
 		}
@@ -783,7 +816,7 @@ func emitFrames(emit func(Direction, []byte, route), dir Direction, body []byte,
 type sseTap struct {
 	rc        io.ReadCloser
 	cap       int
-	onData    func([]byte, bool)
+	onData    func(data []byte, truncated, complete bool)
 	lineBuf   bytes.Buffer
 	dataBuf   bytes.Buffer
 	truncated bool
@@ -793,7 +826,7 @@ type sseTap struct {
 	onCut func()
 }
 
-func newSSETap(rc io.ReadCloser, cap int, onData func([]byte, bool)) *sseTap {
+func newSSETap(rc io.ReadCloser, cap int, onData func(data []byte, truncated, complete bool)) *sseTap {
 	return &sseTap{rc: rc, cap: cap, onData: onData}
 }
 
@@ -831,7 +864,7 @@ func (t *sseTap) feed(b []byte) {
 func (t *sseTap) line(l []byte) {
 	if len(l) == 0 { // blank line ends an event
 		if t.dataBuf.Len() > 0 {
-			t.onData(append([]byte(nil), t.dataBuf.Bytes()...), t.truncated)
+			t.onData(append([]byte(nil), t.dataBuf.Bytes()...), t.truncated, true)
 			t.dataBuf.Reset()
 			t.truncated = false
 		}
@@ -869,7 +902,9 @@ func (t *sseTap) Close() error {
 		t.lineBuf.Reset()
 	}
 	if t.dataBuf.Len() > 0 {
-		t.onData(append([]byte(nil), t.dataBuf.Bytes()...), t.truncated)
+		// The stream stopped short of the blank line that ends an event, so the
+		// client never dispatched it, whatever cut the stream. complete says so.
+		t.onData(append([]byte(nil), t.dataBuf.Bytes()...), t.truncated, t.ended)
 		t.dataBuf.Reset()
 		t.truncated = false
 	}
