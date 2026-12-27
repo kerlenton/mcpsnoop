@@ -77,6 +77,12 @@ func (c *carried) learnAt(rec, rep *node, key string) {
 	case rec.kind == arrayNode && rep.kind == arrayNode:
 		c.learnList(rec, rep, key)
 	case rec.kind == stringNode && rep.kind == stringNode && rec.str != rep.str && !definitionKeys[key]:
+		// Nothing is learned from an empty string. It is the absence of a value,
+		// and mapping it would replace every empty string a client sends with
+		// the first thing a server put where nothing used to be.
+		if rec.str == "" {
+			return
+		}
 		if carriedKeys[key] || idKey(key) || identifier(rec.str) {
 			c.values[rec.str] = rep.str
 		}
@@ -156,6 +162,35 @@ func (c *carried) apply(frame *node) bool {
 	for _, m := range frame.members {
 		switch m.key {
 		case "jsonrpc", "id", "method":
+			continue
+		case "params":
+			if c.applyParams(m.value) {
+				changed = true
+			}
+		default:
+			if c.applyAt(m.value, m.key) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// applyParams swaps learned values inside the parameters of a call, leaving its
+// name alone. Which tool or prompt is asked for is not something the server
+// issued for the client to send back, so it is never learned as a value, but
+// an identifier inside a result's text is learned as a token, and a name
+// mentioned there, in a listing or an error, was then carried into the call
+// that named it. A tool renamed between the recording and the build under
+// test was called by its new name, the call went through, and the change a
+// replay exists to show was hidden.
+func (c *carried) applyParams(params *node) bool {
+	if params == nil || params.kind != objectNode {
+		return c.applyAt(params, "params")
+	}
+	changed := false
+	for _, m := range params.members {
+		if m.key == "name" {
 			continue
 		}
 		if c.applyAt(m.value, m.key) {
