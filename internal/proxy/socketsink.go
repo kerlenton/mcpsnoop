@@ -60,6 +60,12 @@ type SocketSink struct {
 	done    chan struct{}
 	once    sync.Once
 	dropped atomic.Uint64
+
+	// mu pairs Emit with Close, the way AsyncSink's does, and guards conn. conn
+	// is the connection the pump is writing to, nil while none is.
+	mu     sync.RWMutex
+	closed bool
+	conn   net.Conn
 }
 
 // NewSocketSink dials addr (a unix socket path) lazily and keeps it connected.
@@ -101,8 +107,30 @@ func (s *SocketSink) run(ctx context.Context) {
 }
 
 // pump encodes envelopes to conn until a write fails or ctx is cancelled.
+//
+// The connection is published under the lock Close takes, and only if Close has
+// not already been through. A dial that succeeded just before Close found no
+// connection to fail, and a pump that then published its own would be past the
+// check: with an envelope queued and ctx already done, its select takes either
+// case, and on the envelope it sat in a write to a hub that was not reading.
+// Close waits for the pump, so that was the hang again. A pump that arrives
+// late closes its connection and writes nothing.
 func (s *SocketSink) pump(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.conn = conn
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.conn == conn {
+			s.conn = nil
+		}
+		s.mu.Unlock()
+	}()
 	enc := jsonwire.NewEncoder(conn)
 	for {
 		select {
@@ -116,7 +144,20 @@ func (s *SocketSink) pump(ctx context.Context, conn net.Conn) {
 	}
 }
 
+// Emit queues env, dropping it if the sink is closed or the buffer is full. The
+// lock is what makes the count exact: once Close has set closed, with the write
+// lock held, no send is in flight and none starts, so a late envelope is counted
+// instead of left in a channel nobody will read.
 func (s *SocketSink) Emit(env Envelope) {
+	if !s.mu.TryRLock() {
+		s.dropped.Add(1)
+		return
+	}
+	defer s.mu.RUnlock()
+	if s.closed {
+		s.dropped.Add(1)
+		return
+	}
 	select {
 	case s.ch <- env:
 	default:
@@ -132,8 +173,21 @@ func (s *SocketSink) Close() error {
 	// goroutine can still emit during shutdown (e.g. an SSE tap draining after the
 	// HTTP server's grace period), and a send on a closed channel panics even
 	// under select. With the channel open, that late emit drops into Emit's
-	// default case instead.
-	s.once.Do(s.cancel)
+	// closed branch instead.
+	s.once.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		s.cancel()
+		// The pump checks ctx between envelopes only, and a write has no deadline,
+		// so a hub that is connected and not reading, a TUI suspended with Ctrl-Z
+		// say, parks the pump inside Write. Close waits for the pump, so the shim,
+		// which waits on Close before it exits, stayed up for as long as the hub
+		// did. Closing the connection fails that write at once.
+		if s.conn != nil {
+			_ = s.conn.Close()
+		}
+		s.mu.Unlock()
+	})
 	<-s.done
 	return nil
 }
