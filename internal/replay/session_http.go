@@ -103,7 +103,7 @@ func (e *engine) startServer(ctx context.Context, target *url.URL, opts SessionO
 		address = net.JoinHostPort(target.Hostname(), port)
 	}
 	if len(opts.Command) == 0 {
-		if err := waitListening(address, opts.StartWait, nil); err != nil {
+		if err := waitListening(ctx, address, opts.StartWait, nil); err != nil {
 			return nil, err
 		}
 		return func() {}, nil
@@ -146,7 +146,7 @@ func (e *engine) startServer(ctx context.Context, target *url.URL, opts SessionO
 		}
 	}
 
-	if err := waitListening(address, opts.StartWait, exited); err != nil {
+	if err := waitListening(ctx, address, opts.StartWait, exited); err != nil {
 		stop()
 		return nil, err
 	}
@@ -156,8 +156,10 @@ func (e *engine) startServer(ctx context.Context, target *url.URL, opts SessionO
 // waitListening polls address until it accepts a connection. Listening is not
 // the same as answering, but it is all the transport lets a client know before
 // it sends something. exited, when set, ends the wait early for a server that
-// stopped.
-func waitListening(address string, patience time.Duration, exited <-chan struct{}) error {
+// stopped, and ctx ends it for a replay that was cancelled or ran out of time,
+// which used to leave a target that never came up polling for the whole
+// patience after Ctrl-C.
+func waitListening(ctx context.Context, address string, patience time.Duration, exited <-chan struct{}) error {
 	deadline := time.Now().Add(patience)
 	for {
 		conn, err := net.DialTimeout("tcp", address, 500*time.Millisecond)
@@ -166,6 +168,8 @@ func waitListening(address string, patience time.Duration, exited <-chan struct{
 			return nil
 		}
 		select {
+		case <-ctx.Done():
+			return fmt.Errorf("replay: stopped waiting for %s to listen: %w", address, ctx.Err())
 		case <-exited:
 			return fmt.Errorf("replay: the server exited before it listened on %s", address)
 		case <-time.After(100 * time.Millisecond):

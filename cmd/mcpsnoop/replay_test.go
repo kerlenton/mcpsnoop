@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kerlenton/mcpsnoop/internal/proxy"
+	"github.com/kerlenton/mcpsnoop/internal/replay"
 )
 
 // TestReplayHelperServer is the server the replay tests drive, run as a child
@@ -289,4 +290,17 @@ func TestReplayCommandOverHTTP(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestReplayReportNamesATimeout. A replay whose --timeout ran out sent fewer
+// frames than the recording holds, and none of them is under "not sent" or
+// "waited for in vain", so the report has to say what happened in its own line.
+// Without it the run read as a regression, the calls it never made showing up
+// as unanswered.
+func TestReplayReportNamesATimeout(t *testing.T) {
+	var buf bytes.Buffer
+	writeReplayReport(&buf, &replay.Recording{}, replay.SessionReport{TimedOut: true}, "node dist/index.js", false, "replayed.jsonl")
+	if out := buf.String(); !strings.Contains(out, "the replay's --timeout ran out before it finished") {
+		t.Fatalf("the report does not say the time ran out:\n%s", out)
+	}
 }

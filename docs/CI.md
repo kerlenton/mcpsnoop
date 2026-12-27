@@ -149,7 +149,10 @@ waited for in vain, and any request the server sent that the recording never
 answered, which a server that grew a new question will do. A regression is a
 tool removed or changed, a call whose outcome got worse, and a call that got
 notably slower. `--wait` bounds how long it waits for any one answer, 10 seconds
-by default, and a server that stopped answering costs that once.
+by default, and a server that stopped answering costs that once. `--timeout`
+bounds the whole replay, five minutes by default. When it runs out the replay
+stops there, the frames it had not sent are not sent, and the report says so in
+a line of its own.
 
 ### Over HTTP
 

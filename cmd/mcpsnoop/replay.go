@@ -294,6 +294,9 @@ func writeReplayReport(w io.Writer, rec *replay.Recording, report replay.Session
 	if report.ServerExited {
 		fmt.Fprintf(w, "the server exited with code %d before the replay finished\n", report.ExitCode)
 	}
+	if report.TimedOut {
+		fmt.Fprintln(w, "the replay's --timeout ran out before it finished, so the frames it had not sent by then were not sent")
+	}
 }
 
 func joinSeqs(seqs []uint64) string {

@@ -213,6 +213,50 @@ func replayHTTP(t *testing.T, rec *Recording, target string, opts SessionOptions
 	return sink, report
 }
 
+// TestReplayOverHTTPEndsWhenItsTimeDoes. Over stdio a replay's deadline kills
+// the server, and the pipes closing end every wait. Over HTTP against a target
+// some earlier step started, nothing tells the engine that the time is up: each
+// POST failed on its own, each call it was waiting on still cost its whole
+// wait, and the run went on to send the next frame under a context that was
+// already done, counting it as sent.
+func TestReplayOverHTTPEndsWhenItsTimeDoes(t *testing.T) {
+	release := make(chan struct{})
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release // never answers
+	}))
+	// In this order, since Close waits for the handler, which waits on release.
+	defer target.Close()
+	defer close(release)
+	builder := &httpRecording{t: t}
+	for i, id := range []string{"1", "2", "3"} {
+		builder.add(proxy.ClientToServer, uint64(i+1), `{"jsonrpc":"2.0","id":`+id+`,"method":"tools/call","params":{"name":"slow","arguments":{}}}`, nil)
+		builder.add(proxy.ServerToClient, uint64(i+1), `{"jsonrpc":"2.0","id":`+id+`,"result":{"content":[]}}`, nil)
+	}
+	sink := &collected{}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	report, err := ReplaySession(ctx, builder.load(), SessionOptions{
+		Target: target.URL, Sink: sink, SessionID: "replayed", Wait: 1500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("ReplaySession: %v", err)
+	}
+	// One wait would have been 1.5s on its own.
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("the replay ran %v on a 300ms deadline, waiting out what it could no longer have", elapsed)
+	}
+	if !report.TimedOut {
+		t.Fatal("the report does not say the replay's time ran out")
+	}
+	if len(report.Missing) == 0 || !strings.Contains(report.Missing[0], "before the replay's time ran out") {
+		t.Fatalf("missing = %v, want the first wait to name what ended it", report.Missing)
+	}
+	if sent := len(sink.clientFrames("tools/call")); sent != 1 {
+		t.Fatalf("%d calls were recorded as sent, want the one that was in flight when the time ran out", sent)
+	}
+}
+
 // TestReplayOverHTTPKeepsA2025Session. The server's session id, the note it
 // created and the question it asked all have new values on the new run, and the
 // question arrives inside the event stream of the call that needs it. The
