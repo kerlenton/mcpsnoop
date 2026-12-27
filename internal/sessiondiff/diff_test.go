@@ -195,7 +195,9 @@ func TestStatusRankCoversCancellationAndLateResults(t *testing.T) {
 	}{
 		{"ok", 0},
 		{"pending", 1},
+		{"superseded", 1},
 		{"call_cancelled", 1},
+		{"cancelled", 1},
 		{"late_result", 1},
 		{"error", 2},
 	} {

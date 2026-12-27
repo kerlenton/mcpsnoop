@@ -123,9 +123,10 @@ func statusRank(status string) int {
 	switch status {
 	case "error":
 		return 2
-	case "pending", "call_cancelled", "late_result":
-		// A call the client gave up on, and a result that arrived after it did,
-		// both end without the answer the caller wanted. Ranking them with ok made
+	case "pending", "superseded", "call_cancelled", "cancelled", "late_result":
+		// A call the client gave up on, a cancelled task, a call whose id was reused
+		// before it was answered, and a result that arrived after the client gave up
+		// all end without the answer the caller wanted. Ranking them with ok made
 		// a run that went from ok to late_result print the change and still exit 0,
 		// so the line a human reads and the code a CI job reads disagreed.
 		return 1
