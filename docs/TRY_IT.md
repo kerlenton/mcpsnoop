@@ -52,7 +52,12 @@ rewrites only the `everything` entry, into this.
 `command` gets the full path to the mcpsnoop binary rather than the bare name
 above, because Claude Desktop launches servers with the desktop session's PATH,
 which usually does not include `~/go/bin`. Editing the file by hand works just as
-well. When you're done, `mcpsnoop unwrap everything` puts it back.
+well. When you're done, `mcpsnoop unwrap everything` puts it back, and removes the
+backup once no server is wrapped any more. Restart Claude Desktop after either,
+since MCP servers are launched once at startup.
+
+Inside a rewritten entry the keys come back in alphabetical order, and every other
+byte of the file is left as it was. `mcpsnoop help wrap` describes both.
 
 Add the server to Claude Code, Cursor or GitHub Copilot the same way and name
 the client: `mcpsnoop wrap everything --client claude-code`. `--scope project`

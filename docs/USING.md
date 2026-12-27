@@ -1,5 +1,38 @@
 # Using mcpsnoop
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `mcpsnoop -- <server>` | wrap a stdio server as a transparent shim |
+| `mcpsnoop` | open the live TUI |
+| `mcpsnoop --metrics-listen <addr>` | run a headless hub and expose live Prometheus metrics |
+| `mcpsnoop http --target <url>` | proxy a streamable-HTTP server |
+| `mcpsnoop export` | render a session to json, html, text, har, or otlp |
+| `mcpsnoop check` | fail CI on errors, invalid frames, warnings such as a tool result breaking its own outputSchema, routing mismatches, hung calls, late results, calls that may have run twice, tool drift, annotations that loosened or say nothing, descriptions that steer the model, text in a result that addresses it, a call past what its client waits, a server behind the current protocol revision, or a latency or context budget |
+| `mcpsnoop baseline` | inspect, accept, or reset trusted tool definitions |
+| `mcpsnoop diff` | compare tools and calls across two captured sessions |
+| `mcpsnoop open` | open a saved session in the TUI |
+| `mcpsnoop mock <session>` | serve a captured session back as a stdio MCP server |
+| `mcpsnoop replay <session> -- <server>` | drive a server, over stdio or Streamable HTTP, with the client side of a recorded session, and compare the result with the recording |
+| `mcpsnoop inventory` | list every server that has run through mcpsnoop on this machine |
+| `mcpsnoop stats` | fold every stored capture into one row per server and tool |
+| `mcpsnoop clients` | show what each MCP client actually did on the wire, by name and version |
+| `mcpsnoop prune` | delete saved session logs older than a cutoff |
+| `mcpsnoop wrap <server>` | route one of a client's MCP servers through mcpsnoop: Claude Desktop by default, or Claude Code, Cursor or GitHub Copilot with `--client` |
+| `mcpsnoop unwrap <server>` | put that server's entry back the way it was |
+| `mcpsnoop remote <user@host>` | print the SSH tunnel command |
+| `mcpsnoop demo` | play a scripted session |
+
+Run `mcpsnoop help` for the full list, or `mcpsnoop help <command>` for the flags
+of one.
+
+`demo` needs no server, model or API key. It plays a scripted session into the
+TUI, a handshake, a tool listing, calls that succeed and one that fails, inside a
+throwaway state directory, so none of it lands among your own sessions. When it
+ends, `enter` opens the session from the list, `G` reaches its last call, `enter`
+again reads the failed call, and `x` jumps between its request and its response.
+
 ## Keybindings
 
 | Key | Action | | Key | Action |
@@ -568,6 +601,30 @@ scp remote-user@remote-host:'~/.local/state/mcpsnoop/sessions/*.jsonl' \
 # open the TUI, it backfills the copied sessions
 mcpsnoop
 ```
+
+## Run as an HTTP proxy
+
+A server you reach over Streamable HTTP is not launched by the client, so
+mcpsnoop sits in front of it as a reverse proxy.
+
+```bash
+mcpsnoop http --target http://localhost:3000/mcp --listen :7000
+```
+
+The HTTP status of every response shows in the stream, so a response that carries
+no JSON-RPC message of its own is still a visible frame rather than nothing. That
+covers the 401 challenge, the 403 on a rejected Origin, the 202 that acknowledges
+a notification, and the 502 when the target cannot be reached at all. A 401's
+`WWW-Authenticate` header is kept verbatim and shown in the inspector, since it
+names the auth scheme and the resource metadata to go to next. Filter by status
+with `status:401` in the TUI, or by any failure with `status:err`. A 4xx or 5xx
+counts as an error, so a default `mcpsnoop check` run fails on it, and the call it
+answered reads as failed rather than as one still waiting.
+
+The session is labelled with the target's host. A credential never goes into a
+capture: `Authorization` is not recorded, and the endpoint is kept stripped of
+anything credential-shaped, so `replay --header` is how a replay reaches a server
+that needs one.
 
 ## Config file
 
