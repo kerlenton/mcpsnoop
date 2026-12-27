@@ -31,21 +31,46 @@ type HTTPConfig struct {
 	SessionID string
 	// Sink receives observed envelopes (best-effort). If nil, tracing is off.
 	Sink Sink
+
+	// stopGrace is how long the exchanges in flight get once ctx is done, and
+	// then how long their handlers get to notice that what was left was closed.
+	// Zero is httpStopGrace. A test shortens it.
+	stopGrace time.Duration
 }
+
+// httpStopGrace is how long the exchanges in flight get once ctx is done. It
+// was two seconds before it was named, and a stop that has to wait it out
+// waits it out here.
+const httpStopGrace = 2 * time.Second
 
 // RunHTTP runs a reverse proxy in front of an MCP streamable-HTTP server,
 // observing every JSON-RPC frame in both directions (plain JSON responses and
 // text/event-stream SSE) while forwarding traffic transparently. It blocks
 // until ctx is cancelled, then gives the exchanges in flight two seconds to
-// finish and returns. A stream still open after that is cut, and what it had
-// not sent by then is not recorded.
+// finish. Whatever is still open at the end of that is closed from this side,
+// the client's connection and the target's, and what a stream so cut had not
+// sent is not recorded. Nothing reaches the sink after RunHTTP returns, and a
+// stream mcpsnoop itself cut is not recorded as the client leaving it.
 func RunHTTP(ctx context.Context, cfg HTTPConfig) error {
+	// The sink is wrapped so the recording can be ended from here. The replay
+	// serves NewHTTPHandler itself and tears its own server down, so it has
+	// nothing to end.
+	recording := &endedSink{Sink: cfg.Sink}
+	if recording.Sink == nil {
+		recording.Sink = NopSink()
+	}
+	cfg.Sink = recording
 	handler, err := NewHTTPHandler(cfg)
 	if err != nil {
 		return err
 	}
+	inFlight := &countedHandler{Handler: handler}
 
-	srv := &http.Server{Addr: cfg.Listen, Handler: handler}
+	srv := &http.Server{Addr: cfg.Listen, Handler: inFlight}
+	grace := cfg.stopGrace
+	if grace <= 0 {
+		grace = httpStopGrace
+	}
 	// serving ends when Serve returns for any reason, so the goroutine below
 	// stops waiting on ctx for a listener that never came up.
 	serving := make(chan struct{})
@@ -59,7 +84,7 @@ func RunHTTP(ctx context.Context, cfg HTTPConfig) error {
 		}
 		// Background, since ctx is already done and the exchanges in flight need
 		// its deadline to be one they can outlive.
-		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.Background(), grace)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)
 	}()
@@ -74,7 +99,63 @@ func RunHTTP(ctx context.Context, cfg HTTPConfig) error {
 	// handler that was still recording, and a stream cut by that lost its tail
 	// to a sink that had stopped counting.
 	<-shut
+	// Shutdown gives back with the exchanges done or with its time up, and on
+	// the time up it leaves every connection as it found it. A stream the server
+	// never ends, a subscription or a long call, then outlived RunHTTP on both
+	// sides of the proxy. So what is left is closed from here. Close shuts the
+	// sockets, which cancels what the handlers were waiting on, and they get the
+	// same grace again to finish.
+	recording.stopping.Store(true)
+	_ = srv.Close()
+	inFlight.wait(grace)
+	// With the handlers done or given up on, the recording ends: a frame from
+	// one that outlasted even that does not reach a sink the caller has closed.
+	recording.ended.Store(true)
 	return nil
+}
+
+// countedHandler is the proxy's handler with a count of the handlers running,
+// which http.Server keeps to itself and Close does not wait for.
+type countedHandler struct {
+	http.Handler
+	running sync.WaitGroup
+}
+
+func (h *countedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.running.Add(1)
+	defer h.running.Done()
+	h.Handler.ServeHTTP(w, r)
+}
+
+// wait gives the handlers still running at most patience.
+func (h *countedHandler) wait(patience time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		h.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(patience):
+	}
+}
+
+// endedSink is the sink of one RunHTTP. Once stopping is set, mcpsnoop is
+// closing what is left itself, and a handler that then reports the client
+// leaving is reporting mcpsnoop's own doing. That frame is not passed on: the
+// call it names reads as open when the capture ends, which is what it was.
+// Once ended, nothing reaches the sink.
+type endedSink struct {
+	Sink
+	stopping atomic.Bool
+	ended    atomic.Bool
+}
+
+func (s *endedSink) Emit(e Envelope) {
+	if s.ended.Load() || (e.Abandoned && s.stopping.Load()) {
+		return
+	}
+	s.Sink.Emit(e)
 }
 
 // NewHTTPHandler is the recording reverse proxy RunHTTP serves, for a caller

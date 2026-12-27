@@ -979,48 +979,78 @@ func TestHTTPRecordsAClientThatLeftBeforeItsAnswer(t *testing.T) {
 	}
 }
 
-// TestRunHTTPHoldsTheDoorForExchangesInFlight. Serve returns the moment
-// Shutdown closes the listener, while Shutdown is what waits for the exchanges
-// in flight, and RunHTTP used to return on the first. The caller then closed
-// the sink under handlers that were still recording, so the two seconds of
-// grace the shutdown names were never given, and the tail of a stream was lost
-// to a sink that had stopped counting drops.
-func TestRunHTTPHoldsTheDoorForExchangesInFlight(t *testing.T) {
-	arrived := make(chan struct{}, 1)
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n")
-		w.(http.Flusher).Flush()
-		select {
-		case arrived <- struct{}{}:
-		default:
-		}
-		<-r.Context().Done() // streams until the proxy lets go
-	}))
-	defer backend.Close()
-	front, err := net.Listen("tcp", "127.0.0.1:0")
+// freeAddress returns an address that was listening a moment ago, for RunHTTP
+// to take.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := front.Addr().String()
-	_ = front.Close()
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	return addr
+}
 
-	sink := &timedSink{}
+// streamTarget is a server that answers with an event stream it never ends. It
+// is for one request: arrived gets a value once the proxy has reached it, and
+// done closes once the proxy lets go of it, which is what a stop has to bring
+// about.
+func streamTarget(t *testing.T) (server *httptest.Server, arrived <-chan struct{}, done <-chan struct{}) {
+	t.Helper()
+	hits := make(chan struct{}, 1)
+	finished := make(chan struct{})
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(finished)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":7,\"progress\":1}}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case hits <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+			// A stop that never comes fails the test, by the waits it does
+			// on done, rather than hanging the cleanup below.
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, hits, finished
+}
+
+// runProxy serves RunHTTP on addr in a goroutine. It returns what stops it and
+// the channel that gets the moment it returned.
+func runProxy(t *testing.T, addr, target string, sink Sink, grace time.Duration) (stop context.CancelFunc, returned <-chan time.Time) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	returned := make(chan time.Time, 1)
+	t.Cleanup(cancel)
+	back := make(chan time.Time, 1)
 	go func() {
-		_ = RunHTTP(ctx, HTTPConfig{Listen: addr, Target: backend.URL, SessionID: "s", Sink: sink})
-		returned <- time.Now()
+		_ = RunHTTP(ctx, HTTPConfig{Listen: addr, Target: target, SessionID: "s", Sink: sink, stopGrace: grace})
+		back <- time.Now()
 	}()
+	return cancel, back
+}
 
-	// RunHTTP makes its own listener, so the first attempt can lose a race with
-	// it. Refused is retried until the proxy is up, anything else is a failure.
+// requestWhenUp sends a request to the proxy at addr and reads the body it
+// gets in the background. RunHTTP makes its own listener, so the first attempt
+// can lose a race with it: refused is retried until the proxy is up, and
+// anything else is a failure. The channel closes once the body has been read
+// to its end.
+func requestWhenUp(t *testing.T, method, addr, contentType, body string) (*http.Response, <-chan struct{}) {
+	t.Helper()
 	var resp *http.Response
 	for attempt := range 200 {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr+"/mcp", nil)
+		req, err := http.NewRequestWithContext(context.Background(), method, "http://"+addr+"/mcp", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
 		}
 		resp, err = http.DefaultClient.Do(req)
 		if err == nil {
@@ -1031,41 +1061,15 @@ func TestRunHTTPHoldsTheDoorForExchangesInFlight(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	defer resp.Body.Close()
+	// Before the target's Close, which waits for its handler, which waits on
+	// the proxy: cleanups run in reverse.
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
 		_, _ = io.Copy(io.Discard, resp.Body)
 	}()
-	select {
-	case <-arrived:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the stream never reached the target")
-	}
-
-	cancel()
-	// The stream is still open, so the exchange is still in flight, and the
-	// grace has two seconds to run.
-	select {
-	case <-returned:
-		t.Fatal("RunHTTP returned while an exchange was still in flight")
-	case <-time.After(200 * time.Millisecond):
-	}
-	// Ending the stream ends the exchange, which is what the grace waits for.
-	_ = resp.Body.Close()
-	select {
-	case at := <-returned:
-		// What the handler still had to record was recorded before the return.
-		// Nothing marks the end of a goroutine that emitted nothing, so this
-		// can catch a late frame and not prove the absence of one.
-		time.Sleep(50 * time.Millisecond)
-		if late := sink.after(at); late != 0 {
-			t.Fatalf("%d frame(s) reached the sink after RunHTTP returned", late)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("RunHTTP did not return once the last exchange ended")
-	}
-	<-drained
+	return resp, drained
 }
 
 // timedSink stamps every envelope with when it arrived.
@@ -1082,6 +1086,9 @@ func (s *timedSink) Emit(Envelope) {
 
 func (s *timedSink) Close() error { return nil }
 
+// after counts the envelopes that arrived after t. Nothing marks the end of a
+// goroutine that emitted nothing, so a zero from it catches a late frame rather
+// than proving there was none.
 func (s *timedSink) after(t time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1092,6 +1099,140 @@ func (s *timedSink) after(t time.Time) int {
 		}
 	}
 	return n
+}
+
+// TestRunHTTPHoldsTheDoorForExchangesInFlight. Serve returns the moment
+// Shutdown closes the listener, while Shutdown is what waits for the exchanges
+// in flight, and RunHTTP used to return on the first. The caller then closed
+// the sink under handlers that were still recording, so the two seconds of
+// grace the shutdown names were never given, and the tail of a stream was lost
+// to a sink that had stopped counting drops.
+func TestRunHTTPHoldsTheDoorForExchangesInFlight(t *testing.T) {
+	backend, arrived, _ := streamTarget(t)
+	sink := &timedSink{}
+	addr := freeAddress(t)
+	stop, returned := runProxy(t, addr, backend.URL, sink, 0)
+	resp, drained := requestWhenUp(t, http.MethodGet, addr, "", "")
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream never reached the target")
+	}
+
+	stop()
+	// The stream is still open, so the exchange is still in flight, and the
+	// grace has two seconds to run.
+	select {
+	case <-returned:
+		t.Fatal("RunHTTP returned while an exchange was still in flight")
+	case <-time.After(200 * time.Millisecond):
+	}
+	// Ending the stream ends the exchange, which is what the grace waits for.
+	ended := time.Now()
+	_ = resp.Body.Close()
+	select {
+	case at := <-returned:
+		// A clean stop does not sit out its grace. The exchange ended, and
+		// RunHTTP followed.
+		if took := at.Sub(ended); took >= httpStopGrace {
+			t.Fatalf("RunHTTP returned %s after the last exchange ended, so it waited out its grace", took)
+		}
+		// What the handler still had to record was recorded before the return.
+		time.Sleep(50 * time.Millisecond)
+		if late := sink.after(at); late != 0 {
+			t.Fatalf("%d frame(s) reached the sink after RunHTTP returned", late)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunHTTP did not return once the last exchange ended")
+	}
+	<-drained
+}
+
+// TestRunHTTPCutsWhatOutlastsTheGrace. Shutdown waits for the exchanges in
+// flight and gives up at its deadline, and giving up is all it does: it leaves
+// every connection as it found it. A stream the server never ends, a
+// subscription or a long call, then outlived RunHTTP on both sides of the
+// proxy, and went on recording into a sink the caller had closed.
+func TestRunHTTPCutsWhatOutlastsTheGrace(t *testing.T) {
+	backend, arrived, targetDone := streamTarget(t)
+	sink := &timedSink{}
+	const grace = 300 * time.Millisecond
+	addr := freeAddress(t)
+	stop, returned := runProxy(t, addr, backend.URL, sink, grace)
+	_, drained := requestWhenUp(t, http.MethodGet, addr, "", "")
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream never reached the target")
+	}
+
+	stoppedAt := time.Now()
+	stop()
+	var at time.Time
+	select {
+	case at = <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunHTTP did not return once the grace ran out")
+	}
+	// A stream that is still open is given the whole of the grace. Shutdown's
+	// deadline is a timer, so this is a bound the proxy cannot come in under.
+	if took := at.Sub(stoppedAt); took < grace {
+		t.Fatalf("RunHTTP returned %s after the stop, before the %s grace had run out", took, grace)
+	}
+	// Both sides are closed from the proxy, so the target's handler sees its
+	// request end, and the client's copy of the stream ends.
+	select {
+	case <-targetDone:
+	case <-time.After(2 * time.Second):
+		t.Error("the target was still streaming after RunHTTP returned")
+	}
+	select {
+	case <-drained:
+	case <-time.After(2 * time.Second):
+		t.Error("the client was still connected after RunHTTP returned")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if late := sink.after(at); late != 0 {
+		t.Fatalf("%d frame(s) reached the sink after RunHTTP returned", late)
+	}
+}
+
+// TestRunHTTPDoesNotRecordItsOwnStopAsTheClientLeaving. The proxy records a
+// client that leaves an exchange before its answer, since on 2026-07-28 that is
+// how a client cancels. A stop of the proxy closes the same connection from the
+// other end, and the handler that watched it could not tell the two apart: it
+// reported the client leaving a call that mcpsnoop itself cut, and the call
+// read as cancelled when the capture ended. What happened is that it was open.
+func TestRunHTTPDoesNotRecordItsOwnStopAsTheClientLeaving(t *testing.T) {
+	backend, arrived, targetDone := streamTarget(t)
+	sink := &captureSink{}
+	addr := freeAddress(t)
+	stop, returned := runProxy(t, addr, backend.URL, sink, 300*time.Millisecond)
+	const request = `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"slow"}}`
+	requestWhenUp(t, http.MethodPost, addr, "application/json", request)
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the target")
+	}
+
+	stop()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunHTTP did not return once the grace ran out")
+	}
+	// The handler reports once it is cancelled, so it has to be cancelled
+	// before there is anything of its to read.
+	select {
+	case <-targetDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the target was still streaming, so no handler had been cancelled")
+	}
+	client := sink.byDir(ClientToServer)
+	if len(client) != 1 || client[0].Abandoned {
+		t.Fatalf("the client's side of the capture is %+v, want the request alone and no departure", client)
+	}
 }
 
 // TestProxyForwardsTheRequestUnchanged pins what the target actually receives.
