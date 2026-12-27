@@ -413,7 +413,9 @@ func TestReplayCancelsAfterTheRecordedDelay(t *testing.T) {
 		t.Fatalf("a call still running after the recorded delay should be cancelled, sent %v (skipped %v)", got, report.Skipped)
 	}
 
-	sink, report = replayAgainst(t, cancelled(10), SessionOptions{Wait: 2 * time.Second})
+	// Answered at once, so the case does not rest on a 10ms answer beating a
+	// 150ms cancellation on a loaded runner.
+	sink, report = replayAgainst(t, cancelled(0), SessionOptions{Wait: 2 * time.Second})
 	if got := sink.clientFrames("notifications/cancelled"); len(got) != 0 {
 		t.Fatalf("a call answered in time should not be cancelled, sent %v", got)
 	}

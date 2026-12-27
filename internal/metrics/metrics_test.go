@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -205,10 +206,17 @@ func TestCollectorPrimeExcludesBackfillMetrics(t *testing.T) {
 }
 
 func TestRunHeadlessMetricsDoesNotStartTUI(t *testing.T) {
-	if _, err := net.Listen("unix", filepath.Join(t.TempDir(), "probe.sock")); err != nil {
+	// Short, and under the system temp directory: a unix socket path is limited
+	// to 104 bytes on macOS, which a TempDir under this test's name exceeds, and
+	// the probe below then skipped the whole test on every macOS run.
+	dir := filepath.Join(os.TempDir(), fmt.Sprintf("mcpsnoop-metrics-%d", os.Getpid()))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if _, err := net.Listen("unix", filepath.Join(dir, "probe.sock")); err != nil {
 		t.Skipf("unix sockets unavailable: %v", err)
 	}
-	dir := t.TempDir()
 	socket := filepath.Join(dir, "hub.sock")
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
