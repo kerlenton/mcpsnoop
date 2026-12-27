@@ -1047,14 +1047,13 @@ func handle(line []byte) {
 			Arguments map[string]string ` + "`json:\"arguments\"`" + `
 		}
 		_ = json.Unmarshal(req.Params, &p)
-		switch p.Name {
-		case "echo":
-		case "slow":
-			// A latency for the capture to hold, which a mock must not reproduce.
-			time.Sleep(time.Second)
-		default:
+		if p.Name != "echo" && p.Name != "slow" {
 			out["error"] = map[string]any{"code": -32601, "message": "unknown tool"}
 			break
+		}
+		if p.Name == "slow" {
+			// A latency for the capture to hold, which a mock must not reproduce.
+			time.Sleep(time.Second)
 		}
 		out["result"] = map[string]any{"resultType": "complete", "content": []map[string]string{{"type": "text", "text": p.Name + ":" + p.Arguments["text"]}}}
 	default:
@@ -1222,6 +1221,30 @@ func TestRoundTrip(t *testing.T) {
 	if slow.After >= slow.Before/2 {
 		t.Errorf("serving slow from the capture took %s of the recorded %s, so the mock reproduced a latency it was meant to drop",
 			slow.After, slow.Before)
+	}
+}
+
+// TestDeterministicFixtureRefusesAnUnknownTool. The fixture is the server the
+// round trip records, and a tool it does not have comes back as an error and
+// nothing else, the way a server answers one. It used to answer with both, the
+// error of the default arm and the result after it, because a break in a switch
+// nested in another switch leaves only the inner one.
+func TestDeterministicFixtureRefusesAnUnknownTool(t *testing.T) {
+	c := exec.Command(deterministicBin)
+	c.Stdin = strings.NewReader(req("7", "tools/call", `{"name":"unknown","arguments":{}}`) + "\n")
+	out, err := c.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg struct {
+		Error  *json.RawMessage `json:"error"`
+		Result *json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(out, &msg); err != nil {
+		t.Fatalf("%q does not decode: %v", out, err)
+	}
+	if msg.Error == nil || msg.Result != nil {
+		t.Fatalf("the unknown tool was answered %s, want an error and no result", out)
 	}
 }
 
