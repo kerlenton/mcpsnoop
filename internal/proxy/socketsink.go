@@ -107,9 +107,21 @@ func (s *SocketSink) run(ctx context.Context) {
 }
 
 // pump encodes envelopes to conn until a write fails or ctx is cancelled.
+//
+// The connection is published under the lock Close takes, and only if Close has
+// not already been through. A dial that succeeded just before Close found no
+// connection to fail, and a pump that then published its own would be past the
+// check: with an envelope queued and ctx already done, its select takes either
+// case, and on the envelope it sat in a write to a hub that was not reading.
+// Close waits for the pump, so that was the hang again. A pump that arrives
+// late closes its connection and writes nothing.
 func (s *SocketSink) pump(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	s.conn = conn
 	s.mu.Unlock()
 	defer func() {

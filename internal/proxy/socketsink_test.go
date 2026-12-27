@@ -2,9 +2,12 @@ package proxy
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -116,4 +119,70 @@ func TestSocketSinkCountsALateEmit(t *testing.T) {
 	if got := len(s.ch); got != 0 {
 		t.Fatalf("%d late envelope(s) were queued into a channel nobody reads", got)
 	}
+}
+
+// TestSocketSinkPumpThatStartsAfterCloseWritesNothing. Close and the pump
+// publish a connection under one lock, but the dial comes before both. A dial
+// that succeeded just before Close found no connection to fail, and the pump
+// for it started after. With an envelope queued and ctx already done, the
+// pump's select took either case, and on the envelope it sat in a write to a
+// hub that was not reading. Close waits for the pump, so the shim hung again.
+//
+// The interleaving is made rather than raced: Close has returned before the
+// pump starts. Without the check the pump picks the queued envelope half the
+// time, so the case is repeated until it would have.
+func TestSocketSinkPumpThatStartsAfterCloseWritesNothing(t *testing.T) {
+	// Under /tmp for the same reason as sink_markup_test.go: a socket path is
+	// limited to 104 bytes on macOS, which a TempDir of this test's name exceeds.
+	dir, err := os.MkdirTemp("/tmp", "mcpsnoop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+
+	for range 16 {
+		s := NewSocketSink(filepath.Join(dir, "no-such.sock"), 1)
+		s.Emit(Envelope{SessionID: "s", Seq: 1})
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// The connection of a dial that succeeded before Close, which Close
+		// never saw, on a pipe nobody reads from.
+		a, b := net.Pipe()
+		conn := &noticingConn{Conn: a}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			s.pump(ctx, conn)
+		}()
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			_ = b.Close()
+			<-returned
+			t.Fatal("the pump sat in a write on a connection Close never saw")
+		}
+		if conn.written.Load() {
+			t.Fatal("the pump began a write on a connection Close never saw")
+		}
+		// The connection is closed rather than left open, so the hub sees it end.
+		_ = b.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := b.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatalf("a read on the hub's end = %v, want EOF from a closed connection", err)
+		}
+		_ = b.Close()
+	}
+}
+
+// noticingConn is a connection that remembers whether anything was written.
+type noticingConn struct {
+	net.Conn
+	written atomic.Bool
+}
+
+func (c *noticingConn) Write(p []byte) (int, error) {
+	c.written.Store(true)
+	return c.Conn.Write(p)
 }
