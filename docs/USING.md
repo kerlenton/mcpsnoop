@@ -592,4 +592,9 @@ Those are all the keys it supports.
 The file is only looked up in the current working directory, not in parent
 directories.
 
-Explicit command-line flags override values from the config file.
+Explicit command-line flags override values from the config file. That holds
+for the redaction lists as well, so `--redact-key` on the command line replaces
+every key the file names rather than adding to them, and a run that does it
+says so on stderr: which flag, and how many rules it is leaving out. It does not
+print the rules, since a key, a path or a pattern can itself be something not to
+print.
