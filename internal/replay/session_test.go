@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -530,7 +531,143 @@ func TestReplayHoldsBackWhatAHeldBackCallRaised(t *testing.T) {
 	}
 }
 
-// TestReplayReportsAnswersThatNeverCame. A call the recording got an answer to
+// answerToID returns the replayed server frame answering the client request
+// with that id, as text.
+func (c *collected) answerToID(t *testing.T, id string) string {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range c.envs {
+		msg, ok := proxy.ParseRPC(e.Raw)
+		if ok && e.Direction == proxy.ServerToClient && msg.Method == "" && string(msg.ID) == id {
+			return string(e.Raw)
+		}
+	}
+	t.Fatalf("the replayed request %s got no answer", id)
+	return ""
+}
+
+// clientAnswers returns the frames the replayed client sent in answer to the
+// server's requests, as text.
+func (c *collected) clientAnswers() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, e := range c.envs {
+		if msg, ok := proxy.ParseRPC(e.Raw); ok && e.Direction == proxy.ClientToServer && msg.Method == "" && len(msg.ID) > 0 {
+			out = append(out, string(e.Raw))
+		}
+	}
+	return out
+}
+
+// TestReplayPairsAKeptQuestionWithItsOwnAnswer. A recorded request of the
+// server is told from its replayed counterpart by its place among those of its
+// method. Holding back a call holds back the question it raised, and the
+// question of a call that stays is then no longer the second one the server
+// asks but the first. Left numbered as recorded, the replay waited for a
+// second question, reported that the server never sent it, and dropped the
+// answer to the one it did send. The fixture repeats the answer it is given,
+// so each call's reply says which answer it received.
+func TestReplayPairsAKeptQuestionWithItsOwnAnswer(t *testing.T) {
+	const wait = 2 * time.Second
+	// asked builds a recording of calls that each raise a question, in the
+	// order given, and the answer the recorded client gave each. The request
+	// ids are 2, 3 and on; the questions are q0, q1 and on.
+	asked := func(t *testing.T, calls ...[2]string) *Recording {
+		r := baseRecording(t)
+		at := time.Second
+		for i, call := range calls {
+			id, question := strconv.Itoa(2+i), "q"+strconv.Itoa(i)
+			r.client(at, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"%s","arguments":{}}}`, id, call[0]))
+			r.server(at+10*time.Millisecond, fmt.Sprintf(`{"jsonrpc":"2.0","id":"%s","method":"elicitation/create","params":{"message":"sure?","requestedSchema":{"type":"object","properties":{}}}}`, question))
+			r.client(at+20*time.Millisecond, fmt.Sprintf(`{"jsonrpc":"2.0","id":"%s","result":{"action":"%s"}}`, question, call[1]))
+			r.server(at+30*time.Millisecond, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"the user said %s"}]}}`, id, call[1]))
+			at += time.Second
+		}
+		return r.load()
+	}
+	for _, tc := range []struct {
+		name    string
+		calls   [][2]string
+		skip    []string
+		wants   map[string]string // a call's id and the answer its reply must carry
+		skipped int
+	}{
+		{
+			name:    "after one held back",
+			calls:   [][2]string{{"skip_me", "first"}, {"ask", "second"}},
+			skip:    []string{"skip_me"},
+			wants:   map[string]string{"3": "second"},
+			skipped: 2, // the call, and the answer to its question
+		},
+		{
+			name:    "mixed with the held ones",
+			calls:   [][2]string{{"skip_me", "one"}, {"ask", "two"}, {"skip_me", "three"}, {"ask", "four"}},
+			skip:    []string{"skip_me"},
+			wants:   map[string]string{"3": "two", "5": "four"},
+			skipped: 4, // two calls, and the answers to their questions
+		},
+		{
+			name:  "with nothing held back",
+			calls: [][2]string{{"ask", "first"}, {"ask", "second"}},
+			wants: map[string]string{"2": "first", "3": "second"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink, report := replayAgainst(t, asked(t, tc.calls...), SessionOptions{SkipTools: tc.skip, Wait: wait})
+			if len(report.Missing) != 0 || len(report.Unanswered) != 0 {
+				t.Fatalf("missing = %v, unanswered = %v", report.Missing, report.Unanswered)
+			}
+			if len(report.Skipped) != tc.skipped {
+				t.Fatalf("skipped = %v, want %d lines", report.Skipped, tc.skipped)
+			}
+			for id, action := range tc.wants {
+				if got := sink.answerToID(t, id); !strings.Contains(got, "the user said "+action) {
+					t.Fatalf("call %s was answered %s, want the answer its own question was given, %q", id, got, action)
+				}
+			}
+			// One answer went out for each question that stayed, and none for a
+			// question that was held back.
+			answers := sink.clientAnswers()
+			if len(answers) != len(tc.wants) {
+				t.Fatalf("the client answered %d request(s), want %d: %v", len(answers), len(tc.wants), answers)
+			}
+			for _, answer := range answers {
+				if strings.Contains(answer, "skip_me") {
+					t.Fatalf("an answer to a held-back question was sent: %s", answer)
+				}
+			}
+		})
+	}
+
+	// A question the recording never answered. The held-back call raised one,
+	// and the call that stays was answered without one, so after the holding
+	// back the recording holds no question at all. The server under test asks
+	// one anyway, and that is reported rather than answered from the wrong
+	// place or waited on.
+	t.Run("a question the recording never answered", func(t *testing.T) {
+		rec := baseRecording(t).
+			client(1*time.Second, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"skip_me","arguments":{}}}`).
+			server(1010*time.Millisecond, `{"jsonrpc":"2.0","id":"q0","method":"elicitation/create","params":{"message":"sure?","requestedSchema":{"type":"object","properties":{}}}}`).
+			client(2*time.Second, `{"jsonrpc":"2.0","id":"q0","result":{"action":"first"}}`).
+			server(2010*time.Millisecond, `{"jsonrpc":"2.0","id":2,"result":{"content":[]}}`).
+			client(3*time.Second, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask","arguments":{}}}`).
+			server(3010*time.Millisecond, `{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"answered at once"}]}}`).
+			load()
+		sink, report := replayAgainst(t, rec, SessionOptions{SkipTools: []string{"skip_me"}, Wait: 750 * time.Millisecond})
+		if len(report.Unanswered) != 1 || !strings.Contains(report.Unanswered[0], "elicitation/create #1") {
+			t.Fatalf("unanswered = %v, want the one question the recording has no answer for", report.Unanswered)
+		}
+		if len(report.Missing) != 1 || !strings.Contains(report.Missing[0], `no answer to tools/call "ask"`) {
+			t.Fatalf("missing = %v, want only the call that waits on the question", report.Missing)
+		}
+		if answers := sink.clientAnswers(); len(answers) != 0 {
+			t.Fatalf("the client answered a request the recording never answered: %v", answers)
+		}
+	})
+}
+
 // and the server under test never answers is reported once, after one wait,
 // and the replay goes on.
 func TestReplayReportsAnswersThatNeverCame(t *testing.T) {

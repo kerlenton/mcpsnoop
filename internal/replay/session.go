@@ -255,7 +255,10 @@ func ReplaySession(ctx context.Context, rec *Recording, opts SessionOptions) (Se
 			}
 		}
 	}
-	markSkipped(steps, slots, skipTools)
+	heldBack := markSkipped(steps, slots, skipTools)
+	for method, n := range heldBack {
+		recordedServed[method] -= n
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -520,10 +523,12 @@ func plan(rec *Recording) ([]*step, []*slot, map[string]int) {
 
 // markSkipped holds back the calls to skipped tools, and everything that only
 // makes sense after one: a retry of the same call, a cancellation of it, and a
-// request about the task it handed out.
-func markSkipped(steps []*step, slots []*slot, tools map[string]bool) {
+// request about the task it handed out. It returns, by method, how many of the
+// server's recorded requests were held back, which is what the recording's
+// count of them has to lose.
+func markSkipped(steps []*step, slots []*slot, tools map[string]bool) map[string]int {
 	if len(tools) == 0 {
-		return
+		return nil
 	}
 	tasks := map[string]bool{}
 	for _, s := range slots {
@@ -555,6 +560,28 @@ func markSkipped(steps []*step, slots []*slot, tools map[string]bool) {
 			}
 		}
 	}
+	// A request that is held back is one the replay will never see, so for the
+	// replay the requests that remain are the whole of what the server sent of
+	// that method: the second question the recording holds is the first one the
+	// server asks now. A recorded request is told from its replayed counterpart
+	// by its place among those of its method, so that place is given out again
+	// over the ones that remain. Left as recorded, the replay waited for a
+	// second question that only the held-back call used to raise, reported that
+	// the server never sent it, and dropped the answer to the one it did send.
+	held, kept := map[string]int{}, map[string]int{}
+	for _, st := range steps {
+		for _, a := range st.waits {
+			if a.request == nil {
+				continue
+			}
+			if a.request.held {
+				held[a.request.method]++
+				continue
+			}
+			a.request.ordinal = kept[a.request.method]
+			kept[a.request.method]++
+		}
+	}
 	for _, st := range steps {
 		if st.skip != "" || len(st.elements) == 0 {
 			continue
@@ -573,6 +600,7 @@ func markSkipped(steps []*step, slots []*slot, tools map[string]bool) {
 			st.skip = "it is a batch holding a skipped tool call"
 		}
 	}
+	return held
 }
 
 // recordedReadOnly reads the recording's own tools/list answers for the tools
