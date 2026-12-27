@@ -1006,11 +1006,12 @@ func (c *collectSink) jsonl() []byte {
 }
 
 // deterministicServer is a tiny modern stdio MCP server: server/discover,
-// tools/list and a tools/call echo with no timing or randomness, so two runs
-// of one script produce comparable captures.
+// tools/list and two tools, one of which answers at once and one of which
+// holds its answer for a second, with no other timing or randomness, so two
+// runs of one script produce comparable captures.
 const deterministicServer = `package main
 
-import ("bufio";"encoding/json";"os")
+import ("bufio";"encoding/json";"os";"time")
 
 func main() {
 	r := bufio.NewReader(os.Stdin)
@@ -1039,18 +1040,22 @@ func handle(line []byte) {
 	case "server/discover":
 		out["result"] = map[string]any{"resultType": "complete", "supportedVersions": []string{"2026-07-28"}, "capabilities": map[string]any{"tools": map[string]any{}}, "instructions": "test server."}
 	case "tools/list":
-		out["result"] = map[string]any{"resultType": "complete", "tools": []map[string]any{{"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"}}}}
+		out["result"] = map[string]any{"resultType": "complete", "tools": []map[string]any{{"name": "echo", "description": "echoes", "inputSchema": map[string]any{"type": "object"}}, {"name": "slow", "description": "answers after a second", "inputSchema": map[string]any{"type": "object"}}}}
 	case "tools/call":
 		var p struct {
 			Name      string            ` + "`json:\"name\"`" + `
 			Arguments map[string]string ` + "`json:\"arguments\"`" + `
 		}
 		_ = json.Unmarshal(req.Params, &p)
-		if p.Name != "echo" {
+		if p.Name != "echo" && p.Name != "slow" {
 			out["error"] = map[string]any{"code": -32601, "message": "unknown tool"}
 			break
 		}
-		out["result"] = map[string]any{"resultType": "complete", "content": []map[string]string{{"type": "text", "text": "echo:" + p.Arguments["text"]}}}
+		if p.Name == "slow" {
+			// A latency for the capture to hold, which a mock must not reproduce.
+			time.Sleep(time.Second)
+		}
+		out["result"] = map[string]any{"resultType": "complete", "content": []map[string]string{{"type": "text", "text": p.Name + ":" + p.Arguments["text"]}}}
 	default:
 		out["error"] = map[string]any{"code": -32601, "message": "method not found: " + req.Method}
 	}
@@ -1109,6 +1114,7 @@ func roundTripScript() string {
 		req("2", "tools/list", `{}`) + "\n" +
 		req("3", "tools/call", `{"name":"echo","arguments":{"text":"hi"}}`) + "\n" +
 		req("4", "tools/call", `{"name":"echo","arguments":{"text":"hi"}}`) + "\n" +
+		req("5", "tools/call", `{"name":"slow","arguments":{"text":"hi"}}`) + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"
 }
 
@@ -1187,18 +1193,58 @@ func TestRoundTrip(t *testing.T) {
 	// Everything the protocol carried has to match. Durations cannot, and
 	// asserting report.Empty() failed whenever the recorded server was slow
 	// enough to clear the diff's threshold, which is the ordinary case and the
-	// entire point of a mock. Assert the direction instead, since answering out
-	// of a capture is never slower than the server that was captured.
+	// entire point of a mock. What can be asserted is the point itself: the
+	// mock does not reproduce the latency the capture holds. slow is in the
+	// script for that, answered a second late by the server and at once by the
+	// mock, so its replay has to come in far under the recording. The echo
+	// calls are left alone. Their two durations were compared for direction
+	// too, and that compared the startup of this test binary, which the replay
+	// runs as its server under the race detector, with a server built plain,
+	// which on a loaded runner is slower than the 3ms the plain one took.
 	if report.Tools.Count() != 0 || len(report.CallChanges) != 0 {
 		var buf bytes.Buffer
 		_ = sessiondiff.WriteText(&buf, report)
 		t.Fatalf("replayed capture differs in what the protocol carried:\n%s", buf.String())
 	}
-	for _, d := range report.DurationChanges {
-		if d.After >= d.Before {
-			t.Errorf("serving %s from the capture was not faster than the recorded server, %s -> %s",
-				d.ToolName, d.Before, d.After)
+	var slow *sessiondiff.DurationChange
+	for i, d := range report.DurationChanges {
+		if d.ToolName == "slow" {
+			slow = &report.DurationChanges[i]
 		}
+	}
+	if slow == nil {
+		t.Fatal("the diff reports no duration change for slow, so the capture does not hold the second the server held its answer")
+	}
+	if slow.Before < time.Second {
+		t.Fatalf("the recorded server answered slow in %s, want the second it sleeps first", slow.Before)
+	}
+	if slow.After >= slow.Before/2 {
+		t.Errorf("serving slow from the capture took %s of the recorded %s, so the mock reproduced a latency it was meant to drop",
+			slow.After, slow.Before)
+	}
+}
+
+// TestDeterministicFixtureRefusesAnUnknownTool. The fixture is the server the
+// round trip records, and a tool it does not have comes back as an error and
+// nothing else, the way a server answers one. It used to answer with both, the
+// error of the default arm and the result after it, because a break in a switch
+// nested in another switch leaves only the inner one.
+func TestDeterministicFixtureRefusesAnUnknownTool(t *testing.T) {
+	c := exec.Command(deterministicBin)
+	c.Stdin = strings.NewReader(req("7", "tools/call", `{"name":"unknown","arguments":{}}`) + "\n")
+	out, err := c.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg struct {
+		Error  *json.RawMessage `json:"error"`
+		Result *json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(out, &msg); err != nil {
+		t.Fatalf("%q does not decode: %v", out, err)
+	}
+	if msg.Error == nil || msg.Result != nil {
+		t.Fatalf("the unknown tool was answered %s, want an error and no result", out)
 	}
 }
 
