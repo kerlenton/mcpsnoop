@@ -197,29 +197,23 @@ func applyConfig(
 	// every flag replaces what the file says, and until now that was silent.
 	// Naming one more key on the command line dropped the ones the file names,
 	// and the capture was scrubbed by neither. One line on the runs that do it
-	// says what it is leaving out.
-	replaced := func(flag string, rules []string) {
-		if len(rules) == 0 {
+	// says which flag, and how many rules it is leaving out, and no more than
+	// that. A rule can itself be something not to print: a key, a path or a
+	// pattern that spells out what it is there to scrub.
+	replaced := func(flag string, superseded int) {
+		if superseded == 0 {
 			return
 		}
-		quoted := make([]string, len(rules))
-		for i, rule := range rules {
-			quoted[i] = strconv.Quote(rule)
-		}
-		fmt.Fprintf(warn, "mcpsnoop: --%s replaces %s from .mcpsnoop.toml (%s), which this run does not scrub by\n",
-			flag, flag, strings.Join(quoted, ", "))
+		fmt.Fprintf(warn, "mcpsnoop: --%s replaces the %d rule(s) that %s in .mcpsnoop.toml names, so this run does not scrub by them\n",
+			flag, superseded, flag)
 	}
 	if fs.Changed("redact-key") {
-		replaced("redact-key", cfg.RedactKeys)
+		replaced("redact-key", len(cfg.RedactKeys))
 	}
 	if fs.Changed("redact-value") {
-		replaced("redact-value", cfg.RedactValues)
+		replaced("redact-value", len(cfg.RedactValues))
 	}
 	if fs.Changed("redact-path") {
-		paths := make([]string, len(cfg.RedactPaths))
-		for i, path := range cfg.RedactPaths {
-			paths[i] = path.String()
-		}
-		replaced("redact-path", paths)
+		replaced("redact-path", len(cfg.RedactPaths))
 	}
 }

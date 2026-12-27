@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -138,12 +141,86 @@ func TestParseConfigMissingEquals(t *testing.T) {
 	}
 }
 
+// redactCanaries are harmless stand-ins for rules a file might name. A test
+// checks that none of them reaches the terminal.
+var redactCanaries = struct{ keys, values, paths []string }{
+	keys:   []string{"canary_alpha", "canary_beta"},
+	values: []string{"canary-[0-9]+", "xcanaryy"},
+	paths:  []string{"$.params.arguments.canary_gamma", "$.result.canary_delta"},
+}
+
+// canaryConfig is a config that names two rules of each kind.
+func canaryConfig(t *testing.T) config {
+	t.Helper()
+	cfg := config{RedactKeys: append([]string(nil), redactCanaries.keys...)}
+	for _, value := range redactCanaries.values {
+		if err := cfg.RedactValues.Set(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range redactCanaries.paths {
+		if err := cfg.RedactPaths.Set(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cfg
+}
+
+// assertNoCanary fails when any rule the file names is in what the run printed.
+func assertNoCanary(t *testing.T, printed string) {
+	t.Helper()
+	for _, rule := range slices.Concat(redactCanaries.keys, redactCanaries.values, redactCanaries.paths) {
+		if strings.Contains(printed, rule) {
+			t.Fatalf("the run printed the rule %q:\n%s", rule, printed)
+		}
+	}
+}
+
 // TestApplyConfigSaysWhenAFlagReplacesTheConfigsRedaction. A redaction flag
 // replaces the list the file names, and that used to happen in silence. With
-// `redact-key = "token,api_key"` in the file, `--redact-key project_token`
-// recorded the token and the api key in the clear and said nothing. The run
-// still scrubs by the flag alone, and now says what it is leaving out.
+// two keys in the file and a third on the command line, the third was the only
+// rule the run had, and the two the file names were captured in the clear. The
+// run still scrubs by the flag alone, and now says so: the flag, how many rules
+// it is leaving out, and not one of them.
 func TestApplyConfigSaysWhenAFlagReplacesTheConfigsRedaction(t *testing.T) {
+	for _, tc := range []struct {
+		flag, value, line string
+	}{
+		{"redact-key", "project_token", "mcpsnoop: --redact-key replaces the 2 rule(s) that redact-key in .mcpsnoop.toml names, so this run does not scrub by them\n"},
+		{"redact-value", "ghp_[A-Za-z0-9]+", "mcpsnoop: --redact-value replaces the 2 rule(s) that redact-value in .mcpsnoop.toml names, so this run does not scrub by them\n"},
+		{"redact-path", "$.params.arguments.secret", "mcpsnoop: --redact-path replaces the 2 rule(s) that redact-path in .mcpsnoop.toml names, so this run does not scrub by them\n"},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			var (
+				label, traceFile       string
+				noTrace, redactSecrets bool
+				keys                   redactKeysFlag
+				values                 redactValuesFlag
+				paths                  redactPathsFlag
+			)
+			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			fs.StringVar(&label, "label", "", "")
+			fs.StringVar(&traceFile, "trace-file", "", "")
+			fs.BoolVar(&noTrace, "no-trace", false, "")
+			fs.BoolVar(&redactSecrets, "redact-secrets", false, "")
+			fs.Var(&keys, "redact-key", "")
+			fs.Var(&values, "redact-value", "")
+			fs.Var(&paths, "redact-path", "")
+			if err := fs.Set(tc.flag, tc.value); err != nil {
+				t.Fatal(err)
+			}
+			var warned bytes.Buffer
+			applyConfig(fs, canaryConfig(t), true, &label, &traceFile, &noTrace, &redactSecrets, &keys, &values, &paths, &warned)
+			if warned.String() != tc.line {
+				t.Fatalf("said %q, want %q", warned.String(), tc.line)
+			}
+			assertNoCanary(t, warned.String())
+		})
+	}
+
+	// A flag beside a file that names nothing for it replaces nothing, and one
+	// rule is counted as one.
+	single := config{RedactKeys: redactCanaries.keys[:1]}
 	var (
 		label, traceFile       string
 		noTrace, redactSecrets bool
@@ -151,45 +228,62 @@ func TestApplyConfigSaysWhenAFlagReplacesTheConfigsRedaction(t *testing.T) {
 		values                 redactValuesFlag
 		paths                  redactPathsFlag
 	)
-	flags := func() *pflag.FlagSet {
-		fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
-		fs.StringVar(&label, "label", "", "")
-		fs.StringVar(&traceFile, "trace-file", "", "")
-		fs.BoolVar(&noTrace, "no-trace", false, "")
-		fs.BoolVar(&redactSecrets, "redact-secrets", false, "")
-		fs.Var(&keys, "redact-key", "")
-		fs.Var(&values, "redact-value", "")
-		fs.Var(&paths, "redact-path", "")
-		return fs
-	}
-	cfg := config{RedactKeys: []string{"token", "api_key"}}
-	if err := cfg.RedactValues.Set("sk-[0-9]+"); err != nil {
-		t.Fatal(err)
-	}
-	if err := cfg.RedactPaths.Set("$.params.arguments.password"); err != nil {
-		t.Fatal(err)
-	}
-
-	fs := flags()
-	if err := fs.Set("redact-key", "project_token"); err != nil {
-		t.Fatal(err)
-	}
-	var warned bytes.Buffer
-	applyConfig(fs, cfg, true, &label, &traceFile, &noTrace, &redactSecrets, &keys, &values, &paths, &warned)
-	want := "mcpsnoop: --redact-key replaces redact-key from .mcpsnoop.toml (\"token\", \"api_key\"), which this run does not scrub by\n"
-	if warned.String() != want {
-		t.Fatalf("said %q, want %q", warned.String(), want)
-	}
-
-	// A flag beside a file that names nothing for it replaces nothing.
-	fs = flags()
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	fs.Var(&keys, "redact-key", "")
+	fs.Var(&values, "redact-value", "")
+	fs.Var(&paths, "redact-path", "")
 	if err := fs.Set("redact-path", "$.params.arguments.secret"); err != nil {
 		t.Fatal(err)
 	}
-	warned.Reset()
-	applyConfig(fs, config{}, true, &label, &traceFile, &noTrace, &redactSecrets, &keys, &values, &paths, &warned)
+	var warned bytes.Buffer
+	applyConfig(fs, single, true, &label, &traceFile, &noTrace, &redactSecrets, &keys, &values, &paths, &warned)
 	if warned.Len() != 0 {
 		t.Fatalf("said %q with nothing to replace", warned.String())
+	}
+	if err := fs.Set("redact-key", "project_token"); err != nil {
+		t.Fatal(err)
+	}
+	applyConfig(fs, single, true, &label, &traceFile, &noTrace, &redactSecrets, &keys, &values, &paths, &warned)
+	if want := "mcpsnoop: --redact-key replaces the 1 rule(s) that redact-key in .mcpsnoop.toml names, so this run does not scrub by them\n"; warned.String() != want {
+		t.Fatalf("said %q, want %q", warned.String(), want)
+	}
+}
+
+// TestRootNamesAFlagThatReplacesTheConfigsRedaction. The same through the
+// command a person runs, from the file in the working directory, with every
+// line the run wrote to the terminal. A rule that spells out a token would be
+// printed by a warning that repeated the rules, into a log a client keeps.
+func TestRootNamesAFlagThatReplacesTheConfigsRedaction(t *testing.T) {
+	for _, tc := range []struct{ flag, value string }{
+		{"redact-key", "project_token"},
+		{"redact-value", "ghp_[A-Za-z0-9]+"},
+		{"redact-path", "$.params.arguments.secret"},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			dir := t.TempDir()
+			file := "redact-key = \"canary_alpha,canary_beta\"\nredact-value = \"canary-[0-9]+\"\nredact-value = \"xcanaryy\"\n" +
+				"redact-path = \"$.params.arguments.canary_gamma\"\nredact-path = \"$.result.canary_delta\"\n"
+			if err := os.WriteFile(filepath.Join(dir, ".mcpsnoop.toml"), []byte(file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(dir)
+			var ran []string
+			defer stubShim(&ran)()
+
+			printed := withStderr(t, func() {
+				if code := execute([]string{"--" + tc.flag, tc.value, "--", "node", "server.js"}); code != 0 {
+					t.Fatalf("exit = %d, want 0", code)
+				}
+			})
+			want := "mcpsnoop: --" + tc.flag + " replaces the 2 rule(s) that " + tc.flag + " in .mcpsnoop.toml names, so this run does not scrub by them\n"
+			if printed != want {
+				t.Fatalf("the run wrote %q, want exactly %q", printed, want)
+			}
+			assertNoCanary(t, printed)
+			if !slices.Equal(ran, []string{"node", "server.js"}) {
+				t.Fatalf("the shim was handed %v, want the wrapped command once", ran)
+			}
+		})
 	}
 }
 

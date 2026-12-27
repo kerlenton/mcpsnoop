@@ -595,4 +595,6 @@ directories.
 Explicit command-line flags override values from the config file. That holds
 for the redaction lists as well, so `--redact-key` on the command line replaces
 every key the file names rather than adding to them, and a run that does it
-says so on stderr, with the rules it is leaving out.
+says so on stderr: which flag, and how many rules it is leaving out. It does not
+print the rules, since a key, a path or a pattern can itself be something not to
+print.
