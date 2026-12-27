@@ -218,7 +218,7 @@ func runReplay(cmd *cobra.Command, args []string, opts *replayOptions) error {
 		}
 		return fail("%v", replayErr)
 	}
-	if dropped := fileSink.Dropped(); dropped > 0 {
+	if dropped := fileSink.Dropped() + uint64(report.Unrecorded); dropped > 0 {
 		fmt.Fprintf(stderr, "mcpsnoop replay: dropped %d envelope(s), the replayed capture is incomplete\n", dropped)
 	}
 
@@ -293,6 +293,9 @@ func writeReplayReport(w io.Writer, rec *replay.Recording, report replay.Session
 	section("server requests nobody answered", report.Unanswered)
 	if report.ServerExited {
 		fmt.Fprintf(w, "the server exited with code %d before the replay finished\n", report.ExitCode)
+	}
+	if report.TimedOut {
+		fmt.Fprintln(w, "the replay's --timeout ran out before it finished, so the frames it had not sent by then were not sent")
 	}
 }
 

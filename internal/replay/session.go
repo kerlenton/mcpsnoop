@@ -166,6 +166,14 @@ type SessionReport struct {
 	ServerExited bool
 	// ExitCode is the server's own, once it has stopped.
 	ExitCode int
+	// Unrecorded is how many frames the proxy read and its run ended without
+	// recording, which over stdio only a stop causes. They are missing from the
+	// replayed capture, so a caller reporting drops counts them with its own.
+	Unrecorded int
+	// TimedOut says the replay's own deadline ran out before it finished, so
+	// the frames it had not sent by then were not sent, which is neither in
+	// Skipped nor in Missing.
+	TimedOut bool
 }
 
 // slot is one client request: what the recording got for it, and what the
@@ -270,6 +278,18 @@ func ReplaySession(ctx context.Context, rec *Recording, opts SessionOptions) (Se
 		carried:  newCarried(),
 	}
 	e.cond = sync.NewCond(&e.mu)
+	// Nothing in the transport tells the engine that ctx is done. Over stdio the
+	// server is killed with it and its pipes closing says so. Over HTTP with no
+	// command of its own the POSTs fail one by one, each call still waiting cost
+	// its whole wait, and the run went on to the next frame and the next. So the
+	// engine hears about ctx itself.
+	go func() {
+		<-ctx.Done()
+		e.mu.Lock()
+		e.over = ctx.Err()
+		e.cond.Broadcast()
+		e.mu.Unlock()
+	}()
 
 	var (
 		finish func()
@@ -295,6 +315,8 @@ func ReplaySession(ctx context.Context, rec *Recording, opts SessionOptions) (Se
 		return e.report, fmt.Errorf("replay: %w", e.startErr)
 	}
 	e.report.ExitCode = e.exitCode
+	e.report.Unrecorded = e.unrecorded
+	e.report.TimedOut = errors.Is(e.over, context.DeadlineExceeded)
 	return e.report, nil
 }
 
@@ -309,7 +331,7 @@ func (e *engine) startStdio(ctx context.Context, cancel context.CancelFunc, opts
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		code, err := proxy.RunStdio(ctx, proxy.StdioConfig{
+		run, err := proxy.RunStdio(ctx, proxy.StdioConfig{
 			Command:   opts.Command,
 			Label:     opts.Label,
 			SessionID: opts.SessionID,
@@ -320,7 +342,8 @@ func (e *engine) startStdio(ctx context.Context, cancel context.CancelFunc, opts
 		})
 		e.mu.Lock()
 		e.exited = true
-		e.exitCode = code
+		e.exitCode = run.ExitCode
+		e.unrecorded = run.Unrecorded
 		e.startErr = err
 		e.cond.Broadcast()
 		e.mu.Unlock()
@@ -342,9 +365,9 @@ func (e *engine) startStdio(ctx context.Context, cancel context.CancelFunc, opts
 			select {
 			case <-done:
 			case <-time.After(stopGrace):
-				// A server started through a launcher, npx say, can leave a child
-				// holding its pipes open after the launcher is killed, and the proxy
-				// then waits on them forever. The replay is over either way.
+				// The proxy stops the server and gives up on its pipes within
+				// its own, shorter grace, so this is only a bound. The replay
+				// is over either way.
 			}
 		}
 		_ = outW.Close()
@@ -644,6 +667,11 @@ type engine struct {
 	report   SessionReport
 	exited   bool
 	exitCode int
+	// unrecorded is what the proxy's run left out of the capture, for Unrecorded.
+	unrecorded int
+	// over is ctx's error once ctx is done, which is what ends a replay whose
+	// --timeout ran out or that was cancelled.
+	over     error
 	startErr error
 }
 
@@ -862,7 +890,7 @@ func (e *engine) stopped() bool {
 	if e.exited {
 		e.report.ServerExited = true
 	}
-	return e.exited
+	return e.exited || e.over != nil
 }
 
 // await blocks until the replay has what the recording had, the server stops,
@@ -885,27 +913,34 @@ func (e *engine) await(a await, deadline time.Time) {
 		e.mu.Unlock()
 	})
 	defer timer.Stop()
-	for !satisfied() && !e.exited && time.Now().Before(deadline) {
+	for !satisfied() && !e.exited && e.over == nil && time.Now().Before(deadline) {
 		e.cond.Wait()
 	}
 	if satisfied() {
 		return
 	}
+	// The lock is held, which is what outcome reads under.
 	if a.slot != nil {
 		a.slot.gaveUp = true
-		e.report.Missing = append(e.report.Missing, fmt.Sprintf("no answer to %s %s", describe(a.slot), outcome(e.exited, e.wait)))
+		e.report.Missing = append(e.report.Missing, fmt.Sprintf("no answer to %s %s", describe(a.slot), e.outcome()))
 		return
 	}
 	a.request.gaveUp = true
 	e.report.Missing = append(e.report.Missing, fmt.Sprintf("the server never sent %s #%d %s",
-		a.request.method, a.request.ordinal+1, outcome(e.exited, e.wait)))
+		a.request.method, a.request.ordinal+1, e.outcome()))
 }
 
-func outcome(exited bool, wait time.Duration) string {
-	if exited {
+// outcome says what ended the wait, for the report. The engine's lock is held.
+func (e *engine) outcome() string {
+	switch {
+	case e.exited:
 		return "before the server exited"
+	case errors.Is(e.over, context.DeadlineExceeded):
+		return "before the replay's time ran out"
+	case e.over != nil:
+		return "before the replay was cancelled"
 	}
-	return "within " + wait.String()
+	return "within " + e.wait.String()
 }
 
 func describe(s *slot) string {
@@ -1008,7 +1043,7 @@ func (e *engine) cancelStillMeant(el *element) bool {
 		e.mu.Unlock()
 	})
 	defer timer.Stop()
-	for !s.answered && !e.exited && time.Now().Before(deadline) {
+	for !s.answered && !e.exited && e.over == nil && time.Now().Before(deadline) {
 		e.cond.Wait()
 	}
 	return !s.answered

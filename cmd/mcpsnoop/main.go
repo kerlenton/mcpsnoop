@@ -710,6 +710,9 @@ func runShim(command []string, label, traceFile string, noTrace bool, redaction 
 	sessionID := newSessionID(label)
 
 	sink, file := traceSink(sessionID, traceFile, noTrace, redaction, trace)
+	// What a stop left out of the capture is a hole in the saved trace too, and
+	// reaches the file sink, which never saw those frames, through no counter.
+	unrecorded := 0
 	defer func() {
 		_ = sink.Close()
 		// Only the file sink losing an envelope leaves a hole in the saved trace,
@@ -717,7 +720,7 @@ func runShim(command []string, label, traceFile string, noTrace bool, redaction 
 		// buffer on every ordinary run, and saying the trace is incomplete then
 		// spent the one signal that means the capture cannot be trusted.
 		if file != nil {
-			if n := file.Dropped(); n > 0 {
+			if n := file.Dropped() + uint64(unrecorded); n > 0 {
 				fmt.Fprintf(os.Stderr, "mcpsnoop: dropped %d envelope(s), the saved trace is incomplete\n", n)
 			}
 		}
@@ -729,12 +732,14 @@ func runShim(command []string, label, traceFile string, noTrace bool, redaction 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	code, err := proxy.RunStdio(ctx, proxy.StdioConfig{
+	run, err := proxy.RunStdio(ctx, proxy.StdioConfig{
 		Command:   command,
 		Label:     label,
 		SessionID: sessionID,
 		Sink:      sink,
 	})
+	unrecorded = run.Unrecorded
+	code := run.ExitCode
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mcpsnoop: %v\n", err)
 		if code == 0 {

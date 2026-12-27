@@ -49,9 +49,12 @@ A frame takes its place before mcpsnoop passes it on, so whatever either peer
 sent in answer to a frame comes after it. A stdio capture written before 0.28.0
 numbered a frame once it had been passed on, and a client quick enough could
 have its answer come first. A jump in `seq` means envelopes never reached the
-file because the writer's queue was full. mcpsnoop counts every jump as missing
-frames, which `check --fail-on incomplete` gates on, so count them too rather
-than assuming a capture is whole.
+file, because the writer's queue was full or because the shim was stopped while
+a frame it had read was still going out to a client that would not take it. The
+shim says how many on stderr as it exits, and counts the last one only there,
+since no envelope follows it to show the gap. mcpsnoop counts every jump as
+missing frames, which `check --fail-on incomplete` gates on, so count them too
+rather than assuming a capture is whole.
 
 `ts` is when mcpsnoop read the frame, in RFC 3339 with the machine's UTC offset
 and up to nanosecond precision. It is not when the client or the server sent

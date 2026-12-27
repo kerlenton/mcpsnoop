@@ -77,7 +77,7 @@ func runStdioReader(t *testing.T, command []string, in io.Reader) (string, *capt
 	t.Helper()
 	var out, errOut bytes.Buffer
 	sink := &captureSink{}
-	code, err := RunStdio(context.Background(), StdioConfig{
+	run, err := RunStdio(context.Background(), StdioConfig{
 		Command:   command,
 		Label:     "test",
 		SessionID: "http2",
@@ -86,8 +86,8 @@ func runStdioReader(t *testing.T, command []string, in io.Reader) (string, *capt
 		Out:       &out,
 		Err:       &errOut,
 	})
-	if err != nil || code != 0 {
-		t.Fatalf("RunStdio: code %d, %v", code, err)
+	if err != nil || run.ExitCode != 0 {
+		t.Fatalf("RunStdio: code %d, %v", run.ExitCode, err)
 	}
 	return out.String(), sink, errOut.String()
 }
