@@ -195,6 +195,11 @@ type serverRequest struct {
 	method  string
 	ordinal int
 	gaveUp  bool
+	// inFlight lists the calls that were waiting for an answer when the server
+	// raised it, and held says every one of them is held back, so the request
+	// only made sense after a call the replay does not make.
+	inFlight []*slot
+	held     bool
 }
 
 // await is one thing the recording got before a client frame went out.
@@ -250,7 +255,10 @@ func ReplaySession(ctx context.Context, rec *Recording, opts SessionOptions) (Se
 			}
 		}
 	}
-	markSkipped(steps, slots, skipTools)
+	heldBack := markSkipped(steps, slots, skipTools)
+	for method, n := range heldBack {
+		recordedServed[method] -= n
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -387,12 +395,13 @@ func orUnknown(version string) string {
 // since the frame before it, which is how the order the client saw survives.
 func plan(rec *Recording) ([]*step, []*slot, map[string]int) {
 	var (
-		steps   []*step
-		slots   []*slot
-		pending []await
-		open    = map[string]*slot{}
-		byID    = map[string]*serverRequest{}
-		counts  = map[string]int{}
+		steps    []*step
+		slots    []*slot
+		pending  []await
+		open     = map[string]*slot{}
+		inFlight = map[*slot]bool{}
+		byID     = map[string]*serverRequest{}
+		counts   = map[string]int{}
 		// carried is the first request each HTTP exchange carried, which is what
 		// the client leaving that exchange gave up on.
 		carried = map[uint64]*slot{}
@@ -455,6 +464,7 @@ func plan(rec *Recording) ([]*step, []*slot, map[string]int) {
 						carried[env.Exchange] = s
 					}
 					open[s.id] = s
+					inFlight[s] = true
 					slots = append(slots, s)
 					el.opens = s
 				case msg.Method == "notifications/cancelled":
@@ -491,10 +501,14 @@ func plan(rec *Recording) ([]*step, []*slot, map[string]int) {
 					if s := open[string(msg.ID)]; s != nil && s.recorded == nil {
 						s.recorded = n
 						s.taskID = handedOutTask(n)
+						delete(inFlight, s)
 						pending = append(pending, await{slot: s})
 					}
 				case msg.Method != "" && len(msg.ID) > 0:
 					ref := &serverRequest{method: msg.Method, ordinal: counts[msg.Method]}
+					for s := range inFlight {
+						ref.inFlight = append(ref.inFlight, s)
+					}
 					counts[msg.Method]++
 					byID[string(msg.ID)] = ref
 					if msg.Method != "ping" {
@@ -509,10 +523,12 @@ func plan(rec *Recording) ([]*step, []*slot, map[string]int) {
 
 // markSkipped holds back the calls to skipped tools, and everything that only
 // makes sense after one: a retry of the same call, a cancellation of it, and a
-// request about the task it handed out.
-func markSkipped(steps []*step, slots []*slot, tools map[string]bool) {
+// request about the task it handed out. It returns, by method, how many of the
+// server's recorded requests were held back, which is what the recording's
+// count of them has to lose.
+func markSkipped(steps []*step, slots []*slot, tools map[string]bool) map[string]int {
 	if len(tools) == 0 {
-		return
+		return nil
 	}
 	tasks := map[string]bool{}
 	for _, s := range slots {
@@ -526,6 +542,44 @@ func markSkipped(steps []*step, slots []*slot, tools map[string]bool) {
 	for _, s := range slots {
 		if isTaskRequest(s.method) && tasks[s.taskParam] {
 			s.skipped = true
+		}
+	}
+	// A request the server raised while a held-back call was the only one
+	// waiting for an answer, a question to the user say, only made sense after
+	// that call. It is held back with it, so nothing waits for it and the
+	// recorded answer to it is not sent. Waiting cost a full wait, and the
+	// report blamed the server for never sending what the replay had prevented.
+	for _, st := range steps {
+		for _, a := range st.waits {
+			if a.request == nil || len(a.request.inFlight) == 0 {
+				continue
+			}
+			a.request.held = true
+			for _, s := range a.request.inFlight {
+				a.request.held = a.request.held && s.skipped
+			}
+		}
+	}
+	// A request that is held back is one the replay will never see, so for the
+	// replay the requests that remain are the whole of what the server sent of
+	// that method: the second question the recording holds is the first one the
+	// server asks now. A recorded request is told from its replayed counterpart
+	// by its place among those of its method, so that place is given out again
+	// over the ones that remain. Left as recorded, the replay waited for a
+	// second question that only the held-back call used to raise, reported that
+	// the server never sent it, and dropped the answer to the one it did send.
+	held, kept := map[string]int{}, map[string]int{}
+	for _, st := range steps {
+		for _, a := range st.waits {
+			if a.request == nil {
+				continue
+			}
+			if a.request.held {
+				held[a.request.method]++
+				continue
+			}
+			a.request.ordinal = kept[a.request.method]
+			kept[a.request.method]++
 		}
 	}
 	for _, st := range steps {
@@ -546,6 +600,7 @@ func markSkipped(steps []*step, slots []*slot, tools map[string]bool) {
 			st.skip = "it is a batch holding a skipped tool call"
 		}
 	}
+	return held
 }
 
 // recordedReadOnly reads the recording's own tools/list answers for the tools
@@ -771,8 +826,15 @@ func (e *engine) carriedHeader(value string) string {
 
 // run sends the steps in order.
 func (e *engine) run(steps []*step, slots []*slot) {
-	for _, st := range steps {
+	for i, st := range steps {
 		if st.skip != "" {
+			// The frame does not go out, but what it waited for is still what the
+			// next frame to go out has to wait for. The recording put that one
+			// after these answers too, and a frame sent before an answer it
+			// followed goes out with a value that answer had not handed out yet.
+			if next := i + 1; next < len(steps) {
+				steps[next].waits = append(st.waits, steps[next].waits...)
+			}
 			e.skip(st, st.skip)
 			continue
 		}
@@ -814,7 +876,7 @@ func (e *engine) await(a await, deadline time.Time) {
 			s := a.slot
 			return s.skipped || !s.sent || s.answered || s.gaveUp
 		default:
-			return a.request.gaveUp || len(e.served[a.request.method]) > a.request.ordinal
+			return a.request.gaveUp || a.request.held || len(e.served[a.request.method]) > a.request.ordinal
 		}
 	}
 	timer := time.AfterFunc(time.Until(deadline), func() {
@@ -890,6 +952,10 @@ func (e *engine) send(st *step) {
 				continue
 			}
 		case el.answers != nil:
+			if el.answers.held {
+				e.skip(st, "the call that raised the "+el.answers.method+" it answers was held back")
+				continue
+			}
 			id, ok := e.servedID(el.answers)
 			if !ok {
 				e.skip(st, fmt.Sprintf("the server never sent the %s it answers", el.answers.method))
