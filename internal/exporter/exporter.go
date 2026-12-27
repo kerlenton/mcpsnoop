@@ -1812,8 +1812,12 @@ func exportEvent(ev store.EventView, callIndex map[string]int) EventExport {
 	return out
 }
 
+// writeText renders the session for a person. Every value a peer chose, a
+// method, a tool name, a line of stderr, goes through wiretext.OneLine, since
+// the usual destination is a terminal and the README promises that no escape a
+// capture carries reaches one. A printable value is written as it is.
 func writeText(w io.Writer, data SessionExport) error {
-	_, err := fmt.Fprintf(w, "mcpsnoop session %s (%s)\n", data.Session.ID, data.Session.Label)
+	_, err := fmt.Fprintf(w, "mcpsnoop session %s (%s)\n", wiretext.OneLine(data.Session.ID), wiretext.OneLine(data.Session.Label))
 	if err != nil {
 		return err
 	}
@@ -1933,16 +1937,16 @@ func writeText(w io.Writer, data SessionExport) error {
 	for _, ev := range data.Events {
 		title := fmt.Sprintf("#%d %s %s %s", ev.Seq, ev.Timestamp.Format(time.RFC3339Nano), ev.Direction, ev.Kind)
 		if ev.Method != "" {
-			title += " " + ev.Method
+			title += " " + wiretext.OneLine(ev.Method)
 		}
 		if ev.ID != "" {
 			title += " id=" + ev.ID
 		}
 		if ev.Warning != "" {
-			title += " warning=" + ev.Warning
+			title += " warning=" + wiretext.OneLine(ev.Warning)
 		}
 		if ev.Observation != "" {
-			title += " observation=" + ev.Observation
+			title += " observation=" + wiretext.OneLine(ev.Observation)
 		}
 		if ev.Truncated {
 			title += " truncated"
@@ -1963,14 +1967,14 @@ func writeText(w io.Writer, data SessionExport) error {
 			c := data.Calls[*ev.CallIndex]
 			title += fmt.Sprintf(" status=%s duration_ms=%s", c.Status, formatDuration(c.DurationMS))
 			if c.ToolName != "" {
-				title += " tool=" + c.ToolName
+				title += " tool=" + wiretext.OneLine(c.ToolName)
 			}
 		}
 		if _, err := fmt.Fprintln(w, title); err != nil {
 			return err
 		}
 		if ev.Text != "" {
-			if _, err := fmt.Fprintln(w, ev.Text); err != nil {
+			if _, err := fmt.Fprintln(w, wiretext.OneLine(ev.Text)); err != nil {
 				return err
 			}
 		} else if len(ev.Raw) > 0 {
