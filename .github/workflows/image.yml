@@ -45,7 +45,7 @@ jobs:
           fi
           bash container/prepare.sh "$TAG" "$RUNNER_TEMP/image"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      - name: Test the CLI and a GitLab-style shell job
+      - name: Check the CLI, shell and stdin
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: |

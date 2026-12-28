@@ -75,7 +75,7 @@ go install github.com/kerlenton/mcpsnoop/cmd/mcpsnoop@latest
 ```
 
 You can also [download a prebuilt binary](https://github.com/kerlenton/mcpsnoop/releases)
-or [check a recording in Docker or GitLab CI](docs/CI.md#docker-and-gitlab-ci).
+or [run mcpsnoop in Docker](docs/CI.md#docker).
 
 ### Record a session
 

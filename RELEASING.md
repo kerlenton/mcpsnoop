@@ -81,7 +81,7 @@ for image in kerlenton/mcpsnoop ghcr.io/kerlenton/mcpsnoop; do
 done
 ```
 
-See [Docker and GitLab CI](docs/CI.md#docker-and-gitlab-ci) for usage.
+See [Docker](docs/CI.md#docker) for usage examples.
 
 ## Prereleases
 
