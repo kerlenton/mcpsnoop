@@ -2,7 +2,7 @@
 
 Use `replay --exit-code` to catch regressions against a known-good session. Use `check` to catch failures in a single run, including a call that failed in both versions. The [GitHub Action](../README.md#the-github-action) runs both when you supply `replay`.
 
-[All guides](README.md) · [Replay](#replay-a-recording-against-every-build) · [Check a capture](#check-a-capture) · [Exit codes](#exit-codes) · [Signals](#what-each-signal-catches) · [Reports](checks/REPORTS.md)
+[All guides](README.md) · [Replay](#replay-a-recording-against-every-build) · [Check a capture](#check-a-capture) · [Docker](#docker-and-gitlab-ci) · [Exit codes](#exit-codes) · [Signals](#what-each-signal-catches) · [Reports](checks/REPORTS.md)
 
 ## Replay a recording against every build
 
@@ -73,6 +73,36 @@ mcpsnoop check --expect-tool search --forbid-tool delete --max-duration 2s artif
 Pass a session ID, a JSONL file, a directory or several paths. Use `-` for stdin. Omitting the input selects the newest saved session. Each session is checked separately. A failure in any session fails the run. Empty files in a directory are skipped.
 
 **`--fail-on` replaces the defaults.** Keep `error,invalid,warn` in the list if you want those signals to keep failing the job. Assertions apply independently.
+
+### Docker and GitLab CI
+
+Check a recording from the repository root without installing mcpsnoop.
+The container reads a single file mounted read-only.
+
+```bash
+docker run --rm \
+  --mount "type=bind,src=$PWD/tests/mcp/session.jsonl,dst=/session.jsonl,readonly" \
+  kerlenton/mcpsnoop:0.32.0 check /session.jsonl
+```
+
+The same Linux image is available for amd64 and arm64 from
+[Docker Hub](https://hub.docker.com/r/kerlenton/mcpsnoop) and
+[GHCR](https://github.com/kerlenton/mcpsnoop/pkgs/container/mcpsnoop).
+The default entrypoint is `mcpsnoop`. Clear it so GitLab Runner can start its shell.
+
+```yaml
+check-mcp:
+  image:
+    name: ghcr.io/kerlenton/mcpsnoop:0.32.0
+    entrypoint: [""]
+  script:
+    - mcpsnoop check tests/mcp/session.jsonl
+```
+
+The image runs as UID 65534. The recording must be readable by that user.
+`check` reads the file offline. For `replay`, use a reachable test server over
+[HTTP](#over-http) or supply a server binary and its runtime in a derived image.
+The image includes a shell and CA certificates. It does not include Node.js or Python.
 
 ## Exit codes
 

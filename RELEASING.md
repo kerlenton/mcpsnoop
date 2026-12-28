@@ -1,8 +1,8 @@
 # Releasing
 
-Pushing a version tag starts the [release workflow](.github/workflows/release.yml). GoReleaser publishes GitHub archives and checksums first. The npm job packages the same binaries. The Marketplace listing is a separate manual step.
+Pushing a version tag starts the [release workflow](.github/workflows/release.yml). GoReleaser publishes GitHub archives and checksums first. The npm and container jobs package the same binaries. The Marketplace listing is a separate manual step.
 
-[Stable release](#stable-release) · [npm](#npm) · [Prereleases](#prereleases) · [Marketplace](#github-marketplace) · [Site](#landing-page)
+[Stable release](#stable-release) · [npm](#npm) · [Container](#container-image) · [Prereleases](#prereleases) · [Marketplace](#github-marketplace) · [Site](#landing-page)
 
 ## Stable release
 
@@ -17,7 +17,7 @@ git diff
 make check
 ```
 
-Review the complete diff. The [Makefile](Makefile) updates references in the README, CI and debugging guides, agent skill, `action.yml` and both plugin manifests. The action uses the full tag. The npm example and plugin versions omit the leading `v`.
+Review the complete diff. The [Makefile](Makefile) updates references in the README, CI and debugging guides, agent skill, `action.yml` and both plugin manifests. The action uses the full tag. The npm, container and plugin versions omit the leading `v`.
 
 After review, publish the matching tag promptly so readers can use the new examples.
 
@@ -28,7 +28,7 @@ git tag "$TAG" &&
 git push origin "$TAG"
 ```
 
-Confirm the release contains the archives and `checksums.txt`. Check the npm job and publish the [Marketplace listing](#github-marketplace).
+Confirm the release contains the archives and `checksums.txt`. Check the npm and image jobs and publish the [Marketplace listing](#github-marketplace).
 
 ## npm
 
@@ -53,6 +53,35 @@ go run ./cmd/npmpack -version "$TAG" -dist dist -out dist/npm
 ```
 
 If you rename the workflow, update every trusted publisher. A new platform package needs an initial publish before publisher configuration. Remove any temporary granular publish token immediately afterwards.
+
+## Container image
+
+The [image workflow](.github/workflows/image.yml) runs after GoReleaser,
+independently of npm. It verifies each Linux archive against `checksums.txt`
+and publishes one multi-platform image to `kerlenton/mcpsnoop` on Docker Hub
+and `ghcr.io/kerlenton/mcpsnoop` on GitHub. Both use the release number
+without `v`. Only the current stable GitHub release also gets `latest`.
+
+### First publication
+
+1. Create the public Docker Hub repository `kerlenton/mcpsnoop`. Add a Docker Hub
+   personal access token with read and write permissions as the GitHub Actions
+   repository secret `DOCKERHUB_TOKEN`. GHCR uses the built-in `GITHUB_TOKEN`.
+2. To publish an existing release, open **Actions → Container image → Run workflow**.
+   Select `main` and enter the full release tag. This path leaves npm and the GitHub
+   release untouched. Use it to retry a failed image publication too.
+3. In the GitHub package settings, change the container package visibility to
+   **Public** after the first push. Check the image from both registries.
+
+```bash
+version="${TAG:?Set TAG to an existing release}"
+for image in kerlenton/mcpsnoop ghcr.io/kerlenton/mcpsnoop; do
+  docker buildx imagetools inspect "$image:${version#v}"
+  docker run --rm "$image:${version#v}" --version
+done
+```
+
+See [Docker and GitLab CI](docs/CI.md#docker-and-gitlab-ci) for usage.
 
 ## Prereleases
 

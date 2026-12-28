@@ -99,6 +99,7 @@ release-prep:
 	}
 	@sed -i.bak -E \
 		-e "s|(kerlenton/mcpsnoop@)v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|g" \
+		-e "s|(kerlenton/mcpsnoop:)[0-9]+\.[0-9]+\.[0-9]+|\1$${MCPSNOOP_RELEASE_TAG#v}|g" \
 		-e "s|(\"mcpsnoop@)[0-9]+\.[0-9]+\.[0-9]+(\")|\1$${MCPSNOOP_RELEASE_TAG#v}\2|g" \
 		$(RELEASE_DOCS)
 	@sed -i.bak -E "s|(for example )v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|" action.yml

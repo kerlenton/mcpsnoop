@@ -74,6 +74,19 @@ if [ "$npm_pins" != "\"mcpsnoop@${first#v}\"" ]; then
 	bad "docs/CI.md must pin the npx package to mcpsnoop@${first#v}"
 fi
 
+# Check both image references, including the registry and exact version.
+for image in kerlenton/mcpsnoop ghcr.io/kerlenton/mcpsnoop; do
+	if ! awk -v img="$image" -v version="${first#v}" '
+		{ for (i = 1; i <= NF; i++) if (index($i, img ":") == 1) {
+			seen = 1
+			if ($i != img ":" version) wrong = 1
+		} }
+		END { exit (!seen || wrong) }
+	' "$here/../../docs/CI.md"; then
+		bad "docs/CI.md must pin $image to ${first#v}"
+	fi
+done
+
 # A checkout without tags skips rather than fails, since a missing tag list says
 # nothing about the pin. CI fetches them for exactly this.
 newest="$(git -C "$here/../.." tag --list 'v*' 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"

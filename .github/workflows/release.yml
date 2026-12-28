@@ -148,3 +148,15 @@ jobs:
             echo "publishing $name@$version"
             npm publish "dist/npm/$name" --provenance --access public --tag "$dist_tag"
           done
+
+  image:
+    needs: goreleaser
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
