@@ -8,12 +8,12 @@ Run `mcpsnoop`, select a session and press `y` to copy the log path. Use `mcpsno
 
 Each saved session normally has its own [JSONL file](CAPTURE_FORMAT.md). The first applicable location wins.
 
-| Setting | Location |
-| --- | --- |
-| `--trace-file` | The exact file you supplied |
-| `MCPSNOOP_HOME` | `$MCPSNOOP_HOME/sessions/<session-id>.jsonl` |
-| `XDG_STATE_HOME` | `$XDG_STATE_HOME/mcpsnoop/sessions/<session-id>.jsonl` |
-| Default | `~/.local/state/mcpsnoop/sessions/<session-id>.jsonl` |
+1. With `--trace-file`, use the exact path you supplied.
+2. If `MCPSNOOP_HOME` is set, look in `$MCPSNOOP_HOME/sessions/`.
+3. Otherwise, if `XDG_STATE_HOME` is set, look in `$XDG_STATE_HOME/mcpsnoop/sessions/`.
+4. The default directory is `~/.local/state/mcpsnoop/sessions/`.
+
+In the last three cases, the filename is `<session-id>.jsonl`.
 
 ## Open a past session
 

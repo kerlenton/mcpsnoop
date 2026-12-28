@@ -80,14 +80,12 @@ label remain separate without exposing commands, paths, endpoints or session IDs
 Error counters also have `error_type`, either `tool` for `result.isError` or
 `protocol` for a JSON-RPC or other protocol-level failure.
 
-The public metrics are:
+**Live metrics**
 
-| Metric | Meaning |
-|---|---|
-| `mcpsnoop_tool_calls_total` | live tool-call requests observed |
-| `mcpsnoop_tool_errors_total` | live tool errors, split by `error_type` |
-| `mcpsnoop_tool_call_duration_seconds` | request-to-response latency histogram |
-| `mcpsnoop_transport_errors_total` | live transport failures that carried no JSON-RPC message, by `status` |
+- `mcpsnoop_tool_calls_total` counts tool requests.
+- `mcpsnoop_tool_errors_total` counts tool errors by `error_type`.
+- `mcpsnoop_tool_call_duration_seconds` measures request-to-response latency as a histogram.
+- `mcpsnoop_transport_errors_total` counts transport failures without a JSON-RPC message, grouped by `status`.
 
 The histogram exports the standard `_bucket`, `_sum` and `_count` series with
 `0.005`, `0.01`, `0.025`, `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10`
@@ -129,7 +127,7 @@ client is not touched, and the spans describe what actually crossed the wire.
 |---|---|
 | `mcp.method.name` | always, the one the convention requires |
 | `mcp.protocol.version` | when a handshake was captured |
-| `mcp.resource.uri` | on `resources/read`, `resources/subscribe`, `resources/unsubscribe` and `notifications/resources/updated` |
+| `mcp.resource.uri` | on resource reads, subscriptions and updates |
 | `gen_ai.tool.name` | when the call names a tool |
 | `gen_ai.operation.name` | `execute_tool`, on the span that stands for a tool execution and nothing else |
 | `gen_ai.prompt.name` | on `prompts/get` |
@@ -138,6 +136,9 @@ client is not touched, and the spans describe what actually crossed the wire.
 | `error.type` | on the span that failed, the error code, or `tool_error` for a result with `isError` |
 | `network.transport` | `pipe` on stdio, `tcp` on HTTP |
 | `server.address`, `server.port` | on an HTTP capture |
+
+`mcp.resource.uri` applies to `resources/read`, `resources/subscribe`,
+`resources/unsubscribe` and `notifications/resources/updated`.
 
 Span names follow the convention's `{method} {target}`, so `tools/call search`
 rather than every tool collapsing into one `tools/call`. The resource URI stays
@@ -158,19 +159,20 @@ The payload argument and result attributes the convention marks opt-in are not
 emitted. They carry the bytes themselves, which an export is not the place for by
 default, and redaction is the flag that decides what leaves the machine.
 
-Every span also carries attributes of mcpsnoop's own, for what the convention has
-no field. A dashboard keyed on them is a dashboard keyed on mcpsnoop, not on the
-convention.
+**Additional attributes**
 
-| Attribute | When |
-|---|---|
-| `rpc.system`, `rpc.method` | always, the generic RPC names, kept for dashboards already keyed on them |
-| `mcpsnoop.call.id`, `mcpsnoop.call.status`, `mcpsnoop.call.state` | always |
-| `mcpsnoop.call.is_tool`, `mcpsnoop.call.is_error`, `mcpsnoop.call.tool_error` | always |
-| `mcpsnoop.call.direction` | always, which peer opened the exchange |
-| `mcpsnoop.call.tool_name` | when the call names a tool |
-| `mcpsnoop.call.duration_ms` | when a duration was measured |
-| `mcpsnoop.call.cancelled_at`, `mcpsnoop.call.cancel_reason`, `mcpsnoop.call.late_result` | on a call the client cancelled, the last one only when its answer arrived anyway |
+Every call includes the following fields.
+
+- `rpc.system` and `rpc.method` support existing RPC dashboards.
+- `mcpsnoop.call.id`, `mcpsnoop.call.status` and `mcpsnoop.call.state` identify the call and its progress.
+- `mcpsnoop.call.direction` identifies the peer that started the exchange.
+- `mcpsnoop.call.is_tool`, `mcpsnoop.call.is_error` and `mcpsnoop.call.tool_error` distinguish tool calls and error types.
+
+Other fields depend on what mcpsnoop observed.
+
+- `mcpsnoop.call.tool_name` appears when the request names a tool.
+- `mcpsnoop.call.duration_ms` appears when mcpsnoop measured a duration.
+- `mcpsnoop.call.cancelled_at` and `mcpsnoop.call.cancel_reason` describe client cancellation. `mcpsnoop.call.late_result` appears if an answer still arrived.
 
 ## Operations that took more than one request
 
@@ -201,16 +203,19 @@ only, so neither kind of panel counts one operation twice. Only the last hop and
 the parent carry the outcome, since the earlier hops were answered with
 `input_required` and succeeded as requests.
 
-| Attribute | On | Meaning |
-|---|---|---|
-| `mcpsnoop.call.round_trips` | the parent | how many requests the operation took |
-| `mcpsnoop.call.server_time_ms` | the parent | the server's share of the whole |
-| `mcpsnoop.call.client_turnaround_ms` | the parent | the rest, mostly a person deciding |
-| `mcpsnoop.call.id` | every hop | the id the operation opened with, which groups the hops |
-| `mcpsnoop.hop.index` | every hop | its place in the operation, from zero |
-| `mcpsnoop.hop.asked` | a hop that asked for input | what the answer asked the client for, as an array |
-| `mcpsnoop.hop.asked_unknown` | a hop whose answer is no longer readable | set to true, since a live store can release that frame's body |
-| `mcpsnoop.hop.client_turnaround_ms` | every hop after the first | the wait before it |
+**Parent span**
+
+- `mcpsnoop.call.round_trips` counts the requests in the operation.
+- `mcpsnoop.call.server_time_ms` measures time spent waiting for the server.
+- `mcpsnoop.call.client_turnaround_ms` measures the remaining time, including time spent waiting for user input.
+
+**Request spans**
+
+- `mcpsnoop.call.id` groups the hops by the ID of the opening call.
+- `mcpsnoop.hop.index` numbers the hops from zero.
+- `mcpsnoop.hop.asked` lists the inputs requested in the response, when present.
+- `mcpsnoop.hop.asked_unknown` is true when the response body is no longer available in the live store.
+- `mcpsnoop.hop.client_turnaround_ms` measures the wait before each hop after the first.
 
 `prompts/get` and `resources/read` can take more than one request too. The
 conventions define no span for one prompt fetch or one resource read, so mcpsnoop

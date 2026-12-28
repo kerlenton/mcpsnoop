@@ -91,15 +91,15 @@ the server. The TypeScript and Python SDK clients hold the server to it, so a
 result that breaks the schema, or leaves `structuredContent` out, reaches the
 agent as a failed call.
 
-Measured with one tool returning `"temperature":"warm"` where its schema says
-`number`, one returning no `structuredContent`, and one returning
-`"not an address"` for a field whose schema gives `"format":"email"`.
+Three test tools returned a string where a number was required, omitted
+`structuredContent` or returned an invalid email address. The last result
+violated only `"format":"email"`.
 
-| Client | A field of the wrong type | No structuredContent | A value breaking only its format |
-|---|---|---|---|
-| TypeScript SDK 1.32.1 | error -32602 | error -32600 | error -32602 |
-| Python SDK 2.3.0 | RuntimeError | RuntimeError | accepted |
-| Go SDK 1.8.0 | accepted unchecked | accepted unchecked | accepted unchecked |
+| Client | Result |
+| --- | --- |
+| TypeScript SDK 1.32.1 | Error `-32600` for missing content and `-32602` for the wrong type or invalid email. |
+| Python SDK 2.3.0 | `RuntimeError` for the wrong type or missing content. Accepted the invalid email. |
+| Go SDK 1.8.0 | Accepted all three results without validation. |
 
 The Go SDK server does not check what a raw tool handler returns either, so a Go
 server ships the mistake without noticing and its TypeScript and Python clients

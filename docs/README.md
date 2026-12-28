@@ -34,11 +34,12 @@ Record one session with your MCP client. Use the same recording to debug a failu
 | Publish findings or parse results | [JUnit, SARIF and JSON](checks/REPORTS.md) · [JSON schema](check-report.schema.json) |
 | Send spans or scrape live metrics | [OpenTelemetry and Prometheus](OPENTELEMETRY.md) |
 
-## Reference and research
+<a id="reference-and-research"></a>
+
+## Reference
 
 - [How recording works](HOW_IT_WORKS.md) explains the proxy, live view and retention limits.
 - [Capture format](CAPTURE_FORMAT.md) documents the [JSONL schema](capture.schema.json) for readers and exporters.
 - [Client matrix](../clientmatrix/README.md) compares clients against the same reference server.
-- [32-server study](servers-2026-12.md) examines what servers advertised in December 2026.
 
 [Project overview](../README.md) · [Contributing](../CONTRIBUTING.md) · [Releases](../RELEASING.md) · [Security](../SECURITY.md)

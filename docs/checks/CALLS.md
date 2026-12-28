@@ -70,15 +70,16 @@ client made, and `export` carries them under `summary.duplicates`.
 
 ## Client deadlines
 
-`deadline` compares each answered call against the waits its own client applies
-by default, read off the `clientInfo` the client sent. Only a call that was
-answered is judged, since one the client cancelled says how long the client
-waited and not how long the server needed.
+`deadline` uses the session's `clientInfo` to look up the client's default timeouts.
+It checks answered requests only. A cancellation tells you how long the client
+waited, but the server might still be working.
 
-| Client | Waits | For | Where it is documented |
-|---|---|---|---|
-| Claude Code | 30s | a server to start, so `initialize` or `server/discover` | `MCP_TIMEOUT` in the [environment variables reference](https://code.claude.com/docs/en/env-vars), default 30000 ms |
-| Claude Code | 60s | each other request to a server reached over HTTP, up to its first response byte. A stdio server has no per-request timer | [time limits on MCP tool calls](https://code.claude.com/docs/en/mcp#time-limits-on-mcp-tool-calls) |
+For Claude Code, mcpsnoop checks two limits.
+
+- **Startup (30 s).** This covers `initialize` or `server/discover`.
+  [`MCP_TIMEOUT`](https://code.claude.com/docs/en/env-vars) defaults to 30,000 ms.
+- **Other HTTP requests (60 s).** The [timer](https://code.claude.com/docs/en/mcp#time-limits-on-mcp-tool-calls)
+  runs until the first response byte. Stdio has no per-request timer.
 
 Checked on 9 December 2026. Each is a default the user can raise, so a finding
 says what the client does out of the box. A tool call as a whole is not judged,
@@ -94,9 +95,9 @@ calls past a client's limit:
   frame 9, tools/call search (id 4) took 1m1s; Claude Code gives each request to an HTTP server 60s by default
 ```
 
-A client missing from the table gets no verdict. To add one, add its limits with
-a source to `clientLimits` in `cmd/mcpsnoop/check_deadline.go` and a row here.
+On replay, this check tells you whether a new server build would exceed the
+recorded client’s default timeout.
 
-It is at its most useful on a replay. The client whose session was recorded did
-wait, and the question is whether the build under test has grown slower than it
-would tolerate.
+Clients without known limits get no verdict. To support another client,
+add its defaults and a source to `clientLimits` in
+[`check_deadline.go`](../../cmd/mcpsnoop/check_deadline.go) and document them here.

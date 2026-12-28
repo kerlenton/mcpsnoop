@@ -76,4 +76,4 @@ The export separates description and schema bytes per tool. `model_bytes` is the
 
 Sizes are exact byte counts. Token estimates depend on the model. An unfinished `tools/list` gives only a lower bound.
 
-[Set a CI budget](../checks/BUDGETS.md#tool-list-budgets) · [Compare 32 servers](../servers-2026-12.md)
+[Set a CI budget](../checks/BUDGETS.md#tool-list-budgets)

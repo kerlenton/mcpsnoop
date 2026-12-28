@@ -90,30 +90,30 @@ Every run counts all signals. Start with the defaults, then add checks for the b
 
 ### Default signals
 
-| Signal | What triggers it | Details |
-| --- | --- | --- |
-| `error` | A JSON-RPC error, failed task, `isError` result or HTTP error. | [Error types](sessions/INSPECTION.md#tool-and-protocol-errors) |
-| `invalid` | Invalid JSON-RPC on the protocol channel or a stdio switch to HTTP/2. | [Connection switches](sessions/INSPECTION.md#connection-switches) |
-| `warn` | A frame violates a protocol expectation. | <a id="check-the-transport-headers-the-spec-makes-mandatory"></a><a id="catch-a-feature-neither-side-negotiated"></a><a id="a-session-that-fell-back-to-the-handshake"></a><a id="catch-a-tool-list-no-client-can-read"></a><a id="catch-a-result-that-breaks-its-own-outputschema"></a><a id="detect-a-client-that-mangles-server-state"></a>[Protocol rules](checks/PROTOCOL.md) · [Tool contracts](checks/TOOLS.md) |
+| Signal | What triggers it |
+| --- | --- |
+| `error` | A JSON-RPC error, failed task, `isError` result or HTTP error. [Error types](sessions/INSPECTION.md#tool-and-protocol-errors) |
+| `invalid` | Invalid JSON-RPC on the protocol channel or a stdio switch to HTTP/2. [Connection switches](sessions/INSPECTION.md#connection-switches) |
+| `warn` | A frame violates a protocol expectation. <a id="check-the-transport-headers-the-spec-makes-mandatory"></a><a id="catch-a-feature-neither-side-negotiated"></a><a id="a-session-that-fell-back-to-the-handshake"></a><a id="catch-a-tool-list-no-client-can-read"></a><a id="catch-a-result-that-breaks-its-own-outputschema"></a><a id="detect-a-client-that-mangles-server-state"></a>[Protocol rules](checks/PROTOCOL.md) · [Tool contracts](checks/TOOLS.md) |
 
 ### Optional signals
 
-| Signal | What triggers it | Details |
-| --- | --- | --- |
-| `pending` | The capture ended before a request got a response. | [Inspect the last frames](USING.md#filtering-the-stream) |
-| `late-result` | A reply arrived after cancellation. | [Filter by status](USING.md#filtering-the-stream) |
-| `duplicate` | A client repeated a call before it knew the outcome. | <a id="catch-a-call-that-may-have-run-twice"></a>[Duplicate calls](checks/CALLS.md#duplicate-calls) |
-| `deadline` | An answered request exceeded a known client default. | <a id="catch-a-call-the-client-stopped-waiting-for"></a>[Client deadlines](checks/CALLS.md#client-deadlines) |
-| `mismatch` | A routing header conflicts with the body, accompanies a batch or is missing when required. | <a id="catch-a-routing-header-that-disagrees-with-the-body"></a>[Routing headers](checks/PROTOCOL.md#routing-headers) |
-| `deprecated` | The session used a deprecated feature. | <a id="flag-deprecated-protocol-features"></a>[Deprecated features](checks/PROTOCOL.md#deprecated-features) |
-| `revision` | The discovery response did not advertise 2026-07-28, or discovery failed. | <a id="catch-a-server-behind-the-current-revision"></a>[Protocol revision](checks/PROTOCOL.md#protocol-revision) |
-| `incomplete` | Dropped frames make the observed counts lower bounds. | [Capture format](CAPTURE_FORMAT.md#the-envelope) |
-| `drift` | The tool list or a definition changed against the baseline. | <a id="detect-tool-definition-drift"></a>[Definition changes](checks/BASELINES.md#definition-changes) |
-| `loosened` | A tool now claims less risk than it did when approved. | <a id="catch-annotations-that-loosened-after-approval"></a>[Weaker annotations](checks/BASELINES.md#weaker-annotations) |
-| `schema` | A schema uses a dialect or keyword that some clients reject. | <a id="flag-schema-constructs-clients-handle-badly"></a>[Schema portability](checks/TOOLS.md#schema-portability) |
-| `annotations` | A tool omits behavior hints or makes contradictory claims. | <a id="lint-tool-annotations"></a>[Annotations](checks/TOOLS.md#annotations) |
-| `instruction` | A tool description appears to direct the model. | <a id="flag-a-description-that-instructs-the-model"></a>[Descriptions](checks/TOOLS.md#descriptions) |
-| `injection` | Results, logs or stderr include model-directed text or invisible characters. | <a id="catch-text-addressed-to-the-model"></a>[Results and logs](checks/TOOLS.md#results-and-logs) |
+| Signal | What triggers it |
+| --- | --- |
+| `pending` | The capture ended before a request got a response. [Inspect the last frames](USING.md#filtering-the-stream) |
+| `late-result` | A reply arrived after cancellation. [Filter by status](USING.md#filtering-the-stream) |
+| `duplicate` | A client repeated a call before it knew the outcome. <a id="catch-a-call-that-may-have-run-twice"></a>[Duplicate calls](checks/CALLS.md#duplicate-calls) |
+| `deadline` | An answered request exceeded a known client default. <a id="catch-a-call-the-client-stopped-waiting-for"></a>[Client deadlines](checks/CALLS.md#client-deadlines) |
+| `mismatch` | A routing header conflicts with the body, accompanies a batch or is missing when required. <a id="catch-a-routing-header-that-disagrees-with-the-body"></a>[Routing headers](checks/PROTOCOL.md#routing-headers) |
+| `deprecated` | The session used a deprecated feature. <a id="flag-deprecated-protocol-features"></a>[Deprecated features](checks/PROTOCOL.md#deprecated-features) |
+| `revision` | The discovery response did not advertise 2026-07-28, or discovery failed. <a id="catch-a-server-behind-the-current-revision"></a>[Protocol revision](checks/PROTOCOL.md#protocol-revision) |
+| `incomplete` | Dropped frames make the observed counts lower bounds. [Capture format](CAPTURE_FORMAT.md#the-envelope) |
+| `drift` | The tool list or a definition changed against the baseline. <a id="detect-tool-definition-drift"></a>[Definition changes](checks/BASELINES.md#definition-changes) |
+| `loosened` | A tool now claims less risk than it did when approved. <a id="catch-annotations-that-loosened-after-approval"></a>[Weaker annotations](checks/BASELINES.md#weaker-annotations) |
+| `schema` | A schema uses a dialect or keyword that some clients reject. <a id="flag-schema-constructs-clients-handle-badly"></a>[Schema portability](checks/TOOLS.md#schema-portability) |
+| `annotations` | A tool omits behavior hints or makes contradictory claims. <a id="lint-tool-annotations"></a>[Annotations](checks/TOOLS.md#annotations) |
+| `instruction` | A tool description appears to direct the model. <a id="flag-a-description-that-instructs-the-model"></a>[Descriptions](checks/TOOLS.md#descriptions) |
+| `injection` | Results, logs or stderr include model-directed text or invisible characters. <a id="catch-text-addressed-to-the-model"></a>[Results and logs](checks/TOOLS.md#results-and-logs) |
 
 Persist a [reviewed baseline](checks/BASELINES.md#persist-the-baseline-in-ci) for `drift` and `loosened`. An initial run has nothing to compare against.
 

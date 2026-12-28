@@ -10,12 +10,10 @@ A capture can contain prompts, results, identifiers and credentials. Use synthet
 mcpsnoop --redact-secrets --redact-key tenant_api_key -- node dist/index.js
 ```
 
-| Flag | What it covers |
-| --- | --- |
-| `--redact-secrets` | A preset of common JSON secret keys |
-| `--redact-key token,api_key` | Whole values under matching keys |
-| `--redact-path '$.params.arguments.password'` | One location selected by JSONPath |
-| `--redact-value 'sk-[A-Za-z0-9]+'` | Regex matches inside observed strings, stderr and non-JSON text |
+- `--redact-secrets` matches a preset list of common JSON secret keys.
+- `--redact-key token,api_key` replaces whole values under either key.
+- `--redact-path '$.params.arguments.password'` selects one field by JSONPath.
+- `--redact-value 'sk-[A-Za-z0-9]+'` matches a regular expression inside observed strings, stderr and non-JSON text.
 
 Repeat paths to target multiple fields. Use a wildcard to cover array elements. Combine flags for HTTP captures as well.
 

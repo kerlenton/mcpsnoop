@@ -181,7 +181,6 @@ mcpsnoop forwards JSON-RPC traffic between your client and server and saves a lo
 | Configure checks, assertions, JUnit and SARIF | [CI guide](docs/CI.md) |
 | Export traces and metrics | [OpenTelemetry and Prometheus](docs/OPENTELEMETRY.md) |
 | Set up agent skills and plugins | [Agents](docs/AGENTS.md) |
-| Explore tool definitions from 32 servers | [MCP server study](docs/servers-2026-12.md) |
 
 ## Privacy and security
 
