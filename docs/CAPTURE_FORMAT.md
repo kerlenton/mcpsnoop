@@ -7,7 +7,7 @@ A JSONL capture stores one envelope per line. Each envelope represents an observ
 ## What stays stable
 
 - Fields keep their meanings. Ignore new fields you do not recognize.
-- For older captures, check the version listed under each field name before interpreting a missing value.
+- For older captures, check when the field was introduced before interpreting a missing value.
 - Skip envelopes with unknown `direction` or `transport` values.
 - There is no file version number. Detect features by field presence.
 
@@ -43,42 +43,41 @@ the frame, and two envelopes can carry the same `ts`.
 
 ## The envelope
 
-Fields below follow their order in the JSONL file. Each field lists its type and
-the first mcpsnoop version that wrote it. Optional booleans appear only when true.
+<a id="required-fields"></a>
 
-### Required fields
+The first six fields, from `session_id` through `transport`, appear in every
+envelope. Fields from `raw` onward are optional. Optional booleans appear only
+when true.
 
-| Field | Meaning |
-| --- | --- |
-| `session_id`<br>string · 0.1.0 | The session the envelope belongs to |
-| `server_label`<br>string · 0.1.0 | The `--label` given to mcpsnoop, or else a name taken from the server command on stdio and the target's host on HTTP |
-| `seq`<br>integer · 0.1.0 | The envelope's position in its session, from 1 |
-| `ts`<br>string · 0.1.0 | When mcpsnoop read it |
-| `direction`<br>string · 0.1.0 | `c2s`, `s2c`, `stderr` or `meta`, described below |
-| `transport`<br>string · 0.1.0 | `stdio` or `http` |
-
-### Optional fields
+The table follows the order on disk. Each description includes the field type
+and the first mcpsnoop version that wrote it.
 
 | Field | Meaning |
 | --- | --- |
-| `raw`<br>any JSON · 0.1.0 | The frame, when it arrived as valid JSON |
-| `text`<br>string · 0.1.0 | A stderr line, a protocol line that was not valid JSON, or the kept part of a frame cut at 16 MiB |
-| `mcp_method`<br>string · 0.11.0 | The `Mcp-Method` header of an HTTP request |
-| `mcp_name`<br>string · 0.11.0 | The `Mcp-Name` header of an HTTP request |
-| `mcp_protocol_version`<br>string · 0.11.0 | The `MCP-Protocol-Version` header of an HTTP request |
-| `mcp_param_headers`<br>array · 0.17.0 | The `Mcp-Param-*` headers of an HTTP request, described below |
-| `batch`<br>boolean · 0.11.0 | The frame was one element of a JSON-RPC batch on HTTP |
-| `conn_id`<br>string · 0.18.0 | The client end of the TCP connection an HTTP frame travelled on, as `host:port` |
-| `exchange`<br>integer · 0.26.0 | Numbers the HTTP request a frame belongs to, from 1. The request's frame and every frame of its response share it |
-| `undelivered`<br>boolean · 0.26.0 | On mcpsnoop's own 502, the target refused the connection, so the request never reached it |
-| `abandoned`<br>boolean · 0.28.0 | On a `c2s` envelope with no message, the client left the exchange before the answer to its request came back |
-| `truncated`<br>boolean · 0.12.0 | This copy of the frame was cut at 16 MiB. The whole frame still reached the other side |
-| `redacted`<br>boolean · 0.17.0 | mcpsnoop's own redaction rewrote this envelope |
-| `status`<br>integer · 0.15.0 | The HTTP status of the response a server frame arrived on |
-| `auth_challenge`<br>string · 0.15.0 | That response's `WWW-Authenticate`, every challenge joined with `, ` |
-| `transport_headers`<br>object · 0.19.0 | The HTTP headers the transport specification makes rules about, described below |
-| `trace_context`<br>object · 0.28.0 | The W3C trace context headers of an HTTP request, described below |
-| `http2_switch`<br>boolean · 0.31.0 | The client sent the HTTP/2 preface on stdio (revision 2027-03-30). This `c2s` envelope has no message. `text` holds the preface. Protocol recording stops here for both peers. |
+| `session_id` | string · since 0.1.0<br>The session the envelope belongs to |
+| `server_label` | string · since 0.1.0<br>The `--label` given to mcpsnoop, or else a name taken from the server command on stdio and the target's host on HTTP |
+| `seq` | integer · since 0.1.0<br>The envelope's position in its session, from 1 |
+| `ts` | string · since 0.1.0<br>When mcpsnoop read it |
+| `direction` | string · since 0.1.0<br>`c2s`, `s2c`, `stderr` or `meta`, described below |
+| `transport` | string · since 0.1.0<br>`stdio` or `http` |
+| `raw` | <a id="optional-fields"></a>any JSON · since 0.1.0<br>The frame, when it arrived as valid JSON |
+| `text` | string · since 0.1.0<br>A stderr line, a protocol line that was not valid JSON, or the kept part of a frame cut at 16 MiB |
+| `mcp_method` | string · since 0.11.0<br>The `Mcp-Method` header of an HTTP request |
+| `mcp_name` | string · since 0.11.0<br>The `Mcp-Name` header of an HTTP request |
+| `mcp_protocol_version` | string · since 0.11.0<br>The `MCP-Protocol-Version` header of an HTTP request |
+| `mcp_param_headers` | array · since 0.17.0<br>The `Mcp-Param-*` headers of an HTTP request, described below |
+| `batch` | boolean · since 0.11.0<br>The frame was one element of a JSON-RPC batch on HTTP |
+| `conn_id` | string · since 0.18.0<br>The client end of the TCP connection an HTTP frame travelled on, as `host:port` |
+| `exchange` | integer · since 0.26.0<br>Numbers the HTTP request a frame belongs to, from 1. The request's frame and every frame of its response share it |
+| `undelivered` | boolean · since 0.26.0<br>On mcpsnoop's own 502, the target refused the connection, so the request never reached it |
+| `abandoned` | boolean · since 0.28.0<br>On a `c2s` envelope with no message, the client left the exchange before the answer to its request came back |
+| `truncated` | boolean · since 0.12.0<br>This copy of the frame was cut at 16 MiB. The whole frame still reached the other side |
+| `redacted` | boolean · since 0.17.0<br>mcpsnoop's own redaction rewrote this envelope |
+| `status` | integer · since 0.15.0<br>The HTTP status of the response a server frame arrived on |
+| `auth_challenge` | string · since 0.15.0<br>That response's `WWW-Authenticate`, every challenge joined with `, ` |
+| `transport_headers` | object · since 0.19.0<br>The HTTP headers the transport specification makes rules about, described below |
+| `trace_context` | object · since 0.28.0<br>The W3C trace context headers of an HTTP request, described below |
+| `http2_switch` | boolean · since 0.31.0<br>The client sent the HTTP/2 preface on stdio (revision 2027-03-30). This `c2s` envelope has no message. `text` holds the preface. Protocol recording stops here for both peers. |
 
 ### MCP parameter headers
 
@@ -86,9 +85,9 @@ Each entry of `mcp_param_headers` is an object.
 
 | Field | Meaning |
 | --- | --- |
-| `name`<br>string · 0.17.0 | Header name in Go’s canonical spelling, such as `Mcp-Param-Region`. Compare names case-insensitively. |
-| `value`<br>string · 0.17.0 | The header's value |
-| `redacted`<br>boolean · 0.18.0 | mcpsnoop's own redaction replaced the value |
+| `name` | string · since 0.17.0<br>Header name in Go’s canonical spelling, such as `Mcp-Param-Region`. Compare names case-insensitively. |
+| `value` | string · since 0.17.0<br>The header's value |
+| `redacted` | boolean · since 0.18.0<br>mcpsnoop's own redaction replaced the value |
 
 ### Transport headers
 
@@ -98,9 +97,9 @@ response that had no `Content-Type`.
 
 | Field | Meaning |
 | --- | --- |
-| `accept`<br>string · 0.19.0 | The request's `Accept` |
-| `content_type`<br>string · 0.19.0 | The frame's own `Content-Type`, the request's on a client frame and the response's on a server frame |
-| `origin`<br>string · 0.19.0 | The request's `Origin` |
+| `accept` | string · since 0.19.0<br>The request's `Accept` |
+| `content_type` | string · since 0.19.0<br>The frame's own `Content-Type`, the request's on a client frame and the response's on a server frame |
+| `origin` | string · since 0.19.0<br>The request's `Origin` |
 
 ### Trace context
 
@@ -112,8 +111,8 @@ own work, often its user, and a span needs none of it.
 
 | Field | Meaning |
 | --- | --- |
-| `traceparent`<br>string · 0.28.0 | The request's `traceparent`, as sent and not validated |
-| `tracestate`<br>string · 0.28.0 | The request's `tracestate`, several lines joined with commas |
+| `traceparent` | string · since 0.28.0<br>The request's `traceparent`, as sent and not validated |
+| `tracestate` | string · since 0.28.0<br>The request's `tracestate`, several lines joined with commas |
 
 ## Directions
 
@@ -131,9 +130,9 @@ together with the first frame, so a proxy nobody called leaves an empty file. It
 
 | Field | Meaning |
 | --- | --- |
-| `command`<br>array of strings, or null · 0.1.0 | The server command on stdio, and `null` on HTTP |
-| `cwd`<br>string · 0.1.0 | The directory the server ran in, on stdio |
-| `target`<br>string · 0.20.0 | HTTP endpoint with userinfo, query values and fragment removed. Use it to identify the server, never to connect. |
+| `command` | array of strings, or null · since 0.1.0<br>The server command on stdio, and `null` on HTTP |
+| `cwd` | string · since 0.1.0<br>The directory the server ran in, on stdio |
+| `target` | string · since 0.20.0<br>HTTP endpoint with userinfo, query values and fragment removed. Use it to identify the server, never to connect. |
 
 ## raw and text
 
