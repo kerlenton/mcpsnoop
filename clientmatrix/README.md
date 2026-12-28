@@ -1,14 +1,29 @@
 # Client matrix
 
-What MCP clients actually send, measured on the wire rather than taken from
-their documentation.
+Run multiple MCP clients against the same reference server and compare the traffic mcpsnoop records. The fixed Go SDK scenario works without an account.
+
+[All guides](../docs/README.md) · [Read the comparison](../docs/sessions/HISTORY.md#client-behavior) · [Scenario](scenario.md)
+
+## Run it
+
+From the repository root, use Go and Bash to record two protocol revisions.
+
+```bash
+make build
+clientmatrix/run.sh go-sdk
+clientmatrix/run.sh go-sdk-2025-11-25
+./mcpsnoop clients --format markdown clientmatrix/captures/*.jsonl
+```
+
+The script builds temporary binaries and replaces the selected client's recording in `clientmatrix/captures/`. This directory is ignored by Git. Pass a second argument to `run.sh` to choose a different output directory.
+
+### Optional Claude Code run
+
+`clientmatrix/run.sh claude-code` runs the [scenario](scenario.md) headlessly using your Claude Code account and consumes usage. It also needs Python 3. Rerun `./mcpsnoop clients` to include the new capture.
 
 ## How it works
 
-`refserver` is a small MCP server built on the official Go SDK, which speaks
-every revision from 2024-11-05 to 2026-07-28, so old and new clients connect to
-the same server and are measured against the protocol's own implementation.
-Each part of it exists to make a client show one behaviour.
+The reference server uses the official Go SDK. Its tools exercise different parts of the protocol.
 
 | Part | What it draws out |
 |---|---|
@@ -22,57 +37,23 @@ Each part of it exists to make a client show one behaviour.
 | `greeting` prompt and `ref://about` resource | whether a client lists and reads them |
 | `ttlMs` of one minute on every list | whether a client re-lists inside the window |
 
-Each client talks to it through mcpsnoop, which writes the capture, and
-`mcpsnoop clients` folds the captures into the comparison. A client driven by a
-model gets `scenario.md` as its prompt. What the model chooses to call is part
-of the measurement, so the table reports what happened rather than what was
-asked.
-
-`goclient` is the official Go SDK client running a fixed scenario. It is the
-column that needs no account, and it checks the harness end to end. It also
-gives up on an `add_note` call after 300ms and sends it again, which is the
-retry spec issue
-[#3394](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/3394)
-reproduces, so `mcpsnoop check --fail-on duplicate` has a real capture to
-report on.
-
-## Run it
-
-```bash
-clientmatrix/run.sh go-sdk
-clientmatrix/run.sh go-sdk-2025-11-25
-clientmatrix/run.sh claude-code
-mcpsnoop clients --format markdown clientmatrix/captures/*.jsonl
-```
-
-`claude-code` runs Claude Code headless with your own account, so it spends
-your usage. Captures land in `clientmatrix/captures`, which git ignores.
+The Go client cancels an `add_note` call after 300 ms and retries it. Since the server stores the note before replying, both attempts can take effect. Inspect the [duplicate signal](../docs/checks/CALLS.md#duplicate-calls) or read [MCP issue #3394](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/3394).
 
 ## Add a client
 
-Point the client's MCP configuration at
-`mcpsnoop --label ref --trace-file <capture> -- <refserver>` and give it
-`scenario.md`. Add a case to `run.sh` once the command is known to work.
+Configure the client to launch `mcpsnoop --label ref --trace-file <capture> -- <refserver>`. Run the same scenario, check the capture and add the working command to [run.sh](run.sh).
 
 ## Over HTTP
 
-`refserver -http 127.0.0.1:8931` serves the same server as Streamable HTTP at
-`/mcp`. The SDK takes 2026-07-28 requests only on a stateless handler and the
-sessions of older revisions only on a stateful one, so each request goes to the
-one its `MCP-Protocol-Version` header names. A capture from any client above
-replays against it over HTTP, which is how `mcpsnoop replay --target` is checked
-against the protocol's own server.
+The reference server also serves `/mcp`. It routes requests by `MCP-Protocol-Version` to a stateless handler for 2026-07-28 or a stateful one for older revisions. Replay a saved stdio run against that endpoint.
 
 ```bash
-(cd clientmatrix && go build -o /tmp/refserver ./refserver)
-mcpsnoop replay clientmatrix/captures/claude-code.jsonl --target http://127.0.0.1:8931/mcp \
-  --exit-code -- /tmp/refserver -http 127.0.0.1:8931
+bin="$(mktemp -d)/refserver"
+(cd clientmatrix && go build -o "$bin" ./refserver)
+./mcpsnoop replay clientmatrix/captures/go-sdk.jsonl --target http://127.0.0.1:8931/mcp \
+  --exit-code -- "$bin" -http 127.0.0.1:8931
 ```
 
 ## What it does not measure
 
-Only the wire. What a client does with a result, how it renders one, or what
-it truncates before the model sees it, never reaches the server and so never
-reaches the capture. A headless run also has no person to answer an
-elicitation, so how a client answers one there is part of the result, and an
-interactive session may answer differently.
+The matrix shows messages that crossed the connection. A client may hide, render or truncate results afterwards. A model may skip requested tools, and a headless run may answer prompts differently from a person.

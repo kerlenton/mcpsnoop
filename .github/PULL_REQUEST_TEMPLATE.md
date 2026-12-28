@@ -1,11 +1,13 @@
-<!-- A one-line summary of the change goes in the PR title (Conventional Commits, like feat:/fix:/docs:/…). -->
-
 ## What and why
 
-<!-- What does this change, and what problem does it solve? Link any related issue. -->
+<!-- Describe the user-visible change, why it matters and any related issue. -->
+
+## Verification
+
+<!-- List the commands you ran and anything you could not test. -->
 
 ## Checklist
 
-- [ ] `make check` passes (gofmt, vet, staticcheck, race tests)
-- [ ] Added or updated tests for the change, where it makes sense
-- [ ] Updated the README / docs if user-facing behaviour changed
+- [ ] `make check` passes.
+- [ ] Tests cover changed behavior where applicable.
+- [ ] User-facing changes are documented.

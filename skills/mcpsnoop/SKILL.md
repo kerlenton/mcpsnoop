@@ -1,14 +1,10 @@
 ---
 name: mcpsnoop
 description: >-
-  Records and checks what an MCP client and an MCP server really say to each other over stdio or
-  Streamable HTTP. Use when an MCP server has to be debugged, tested or reviewed, and the question
-  is about the wire: a tool the client does not show or never calls, a call that hangs or times
-  out, a schema a client rejects, missing or loosened tool annotations, instruction-like text in
-  tool descriptions or results, a tool list that changed between versions, the protocol revision,
-  or how much context the tool list costs. Gives a pass or fail verdict with an exit code, a JSON
-  report, SARIF for code scanning, replay of a recorded session against a server, and a comparison
-  of what real clients sent. No model and no API key.
+  Record and inspect MCP sessions over stdio or Streamable HTTP. Use when a tool is
+  missing, fails, times out or changes across releases. Check schemas, annotations,
+  protocol warnings, context budgets and model-directed text. Compare clients,
+  replay a session against a test server and report findings as text, JSON or SARIF.
 license: MIT
 metadata:
   author: kerlenton
@@ -17,40 +13,32 @@ metadata:
 
 # mcpsnoop
 
-mcpsnoop sits between an MCP client and an MCP server and records every
-JSON-RPC frame. It never changes what either side sends. The capture becomes a
-verdict: `check` exits non-zero on what you gate on, and `--check` on a wrapped
-command gives that verdict from the same run. Everything below runs without a
-terminal. The live view, `mcpsnoop` with no arguments, needs one.
+Use `check` on a saved capture or `--check` on a wrapped command. Report the request, response and exit status that support the diagnosis.
 
 ## Before you start
 
-- The binary: `npx -y mcpsnoop --version`, or `brew install mcpsnoop`. Every
-  `mcpsnoop` below can be written `npx -y mcpsnoop`.
-- mcpsnoop sees only the traffic that passes through it. You cannot wrap your own
-  MCP connection from inside a session. When the user's client has to be the one
-  talking, rewrite its config with `wrap` and ask the user to restart that client.
-- Bytes are reported, never tokens. Do not convert them to tokens unless the user
-  asks for an estimate.
-- Credentials: pass `--redact-secrets` when the capture leaves the machine.
+- Verify `mcpsnoop --version` or use `npx -y mcpsnoop` in place of `mcpsnoop`. Installation options include npm, Homebrew and Go.
+- Inspect an existing capture first. A wrapper only sees traffic after a client reconnects.
+- Use trusted servers and disposable data. Calls and replay can change state. Review recorded commands before running them.
+- Keep recordings private. `--redact-secrets` is best effort. Inspect any excerpt for credentials, identifiers and private arguments before sharing.
+- Report sizes in bytes. Estimate tokens only when requested.
 
 ## 1. Record a session
 
 ### You drive the server yourself
 
-Pipe JSON-RPC lines into the shim. Closing stdin ends the session.
+Start with discovery. Replace `node dist/index.js` with the trusted server's launch command. Use a fresh trace path.
 
 ```bash
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcpsnoop-skill","version":"1.0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"TOOL","arguments":{}}}' \
-  | mcpsnoop --trace-file mcp.jsonl -- <server command>
+  | mcpsnoop --trace-file mcp.jsonl -- node dist/index.js
 ```
 
-- Read `tools/list` first, then call tools with arguments their schemas accept.
-  A call with empty arguments fails validation and tests nothing.
+Read `mcpsnoop export -T text mcp.jsonl`. For a real call, let a client complete initialization, then send arguments that match the advertised schema.
+
 - The server's stderr passes through to yours. The shim exits with the server's
   exit code, so a server that fails to start is visible right away.
 - The capture goes to `mcp.jsonl` in the current directory. Keep it out of git
@@ -60,62 +48,33 @@ printf '%s\n' \
 
 ### The user's client has to be the one talking
 
-When the problem is how a specific client behaves, Claude Code, Cursor, VS Code
-or Claude Desktop, rewrite that client's config so the server starts through
-mcpsnoop:
+Preview the change with `mcpsnoop wrap my-server --client claude-code --dry-run`. Replace `my-server` with the configured name. Supported clients are `claude-desktop` (default), `claude-code`, `cursor` and `copilot`.
 
-```bash
-mcpsnoop wrap <server> --client claude-code --dry-run   # show the change
-mcpsnoop wrap <server> --client claude-code             # write it
-mcpsnoop unwrap <server> --client claude-code           # put it back
-```
+1. Apply the approved change by removing `--dry-run`. Use `--scope project` only for shared project settings.
+2. Restart the client and reproduce the issue. Locate its saved log.
+3. When finished, run `mcpsnoop unwrap my-server --client claude-code` with the same scope and restart the client.
 
-`--client` takes `claude-desktop` (the default), `claude-code`, `cursor` or
-`copilot`. `--scope project` edits the project config instead of the one in the
-home directory. Then ask the user to restart the client and use the server.
-With no file named, `check` and `export` read the newest session.
-
-In OpenCode, add the plugin instead and no config has to be edited. It starts
-every local MCP server through mcpsnoop:
-
-```json
-{ "plugin": ["file:///Users/you/mcpsnoop/plugins/opencode/index.js"] }
-```
+For OpenCode, see the [plugin setup](https://github.com/kerlenton/mcpsnoop/blob/main/docs/AGENTS.md#opencode).
 
 ### Streamable HTTP
 
 ```bash
-mcpsnoop http --target http://localhost:3000/mcp --listen :7000 --trace-file mcp.jsonl
+mcpsnoop http --target http://localhost:3000/mcp --listen 127.0.0.1:7000 --trace-file mcp.jsonl
 ```
 
-Point the client at port 7000 and use it as usual.
+Point the client at `http://127.0.0.1:7000/mcp` and use it as usual.
 
 ## 2. Read the verdict
 
-Fastest: add `--check` to any shim command of the previous section. The check
-runs when the server exits and the process exits with the check's code.
-
 ```bash
-printf '%s\n' "$INITIALIZE" "$TOOLS_LIST" \
-  | mcpsnoop --check --report report.json --format json --fail-on annotations,instruction -- node dist/index.js
-```
-
-Exit code 0 means the check passed, 1 means a finding you gated on, 2 means the
-check could not run. A server that exits non-zero skips the check, and its exit
-code is the result. The report goes to the file `--report` names. Name a file
-whenever you read the report in JSON, JUnit or SARIF, because stderr also
-carries the server's own stderr.
-
-Without `--check`, run the check yourself:
-
-```bash
-mcpsnoop check mcp.jsonl                    # text, and the exit code
-mcpsnoop check --format json mcp.jsonl       # for a script
+mcpsnoop check mcp.jsonl
+mcpsnoop check --format json mcp.jsonl
 mcpsnoop check --format sarif mcp.jsonl > check.sarif
 ```
 
-Exit code 0 means the check passed, 1 means a finding you gated on. The default
-gate is `error,invalid,warn`. Add signals with `--fail-on`, comma separated:
+`0` means the selected checks passed, `1` means findings and `2` means no verdict. The default is `error,invalid,warn`. `--fail-on` replaces the whole list. To include timeouts alongside the defaults, use `--fail-on error,invalid,warn,deadline`.
+
+For one stdio run, add `--check --report report.json --format json` before `--`. If the server exits nonzero, the wrapper skips the check and propagates the server's status. Look at stderr before interpreting that code.
 
 | Signal | Fails when |
 |---|---|
@@ -135,8 +94,7 @@ Budgets, off unless set: `--max-tool-def-bytes`, `--max-tools`,
 `--max-server-duration` and `--max-round-trips` for calls, `--expect-tool` and
 `--forbid-tool` for what the session must and must not call.
 
-The text report lists every finding with its tool name. Quote the finding, not
-your summary of it, when you report to the user.
+Use JSON for all findings. Text output limits the number of frames shown. Cite the relevant frame number and quote only reviewed excerpts.
 
 ## 3. Read the frames
 
@@ -153,8 +111,8 @@ drawing a conclusion.
 
 ```bash
 mcpsnoop diff before.jsonl after.jsonl --exit-code     # did the server regress?
-mcpsnoop replay before.jsonl --exit-code -- <server command>
-mcpsnoop baseline mcp.jsonl --accept                   # trust this tool list
+mcpsnoop replay before.jsonl --exit-code -- node dist/index.js
+mcpsnoop baseline mcp.jsonl                            # inspect the baseline
 mcpsnoop clients --format markdown                     # what each real client sent
 ```
 
@@ -169,27 +127,28 @@ the server got worse than in the recording. Over Streamable HTTP pass
 | `annotations: unannotated` | add `annotations` with `title`, `readOnlyHint`, `destructiveHint`, `openWorldHint` and `idempotentHint` |
 | `annotations: implicitHints` | spell out all three of `readOnlyHint`, `destructiveHint`, `openWorldHint` as booleans |
 | `instruction` in a description | remove the imperative text. A description says what the tool does, it does not tell the model what to do |
-| `injection` in a tool result | the server puts model-directed text into its results. Remove it, or move it to the server's `instructions` |
+| `injection` in a tool result | inspect the source of the flagged text and keep untrusted data separate from instructions |
 | `schema` | move to draft 2020-12 or the dialect the finding names, and drop the keyword it reports |
 | `pending` | a request is never answered. Find the method in the frames and check the server's handler |
 | `pending` on the client side | the request went out and nothing came back within the client's deadline. Compare with `deadline` |
 | `revision` | add `server/discover` with `supportedVersions`, or say plainly that the server stays on the older handshake |
 | `duplicate` | a call was sent twice. Check whether the server's side effects are idempotent |
 
-Fix the server, record again, and compare the two verdicts.
+Verify whether the client, server or fixture needs to change. Record the corrected interaction and compare both verdicts.
 
 ## In CI
 
-Check a committed capture, or replay it against every build without a model:
+Check a committed, reviewed capture in GitHub Actions.
 
 ```yaml
 - uses: kerlenton/mcpsnoop@v0.32.0
   with:
+    upload-sarif: false
     session: tests/mcp/session.jsonl
     fail-on: error,invalid,warn,annotations,instruction,injection
 ```
 
-Every input of the action is listed in `action.yml`.
+For regression testing, [replay against the current build](https://github.com/kerlenton/mcpsnoop/blob/main/docs/CI.md#replay-a-recording-against-every-build).
 
 ## Limits
 

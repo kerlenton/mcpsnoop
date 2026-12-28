@@ -1,37 +1,36 @@
 # How it works
 
-The two roles and the picture are in the [README](../README.md#how-it-works).
-This page is what bounds their memory and their disk.
+The client starts `mcpsnoop -- <server>`. The wrapper forwards stdio traffic, records a local trace and sends a copy to the live hub. Start the wrapper or the terminal view first. For [HTTP](sessions/CONNECTIONS.md), the client connects to a reverse proxy.
 
-The hub loads the newest 100 saved sessions by default, keeping startup work
-bounded without deleting older traces. Use `mcpsnoop --history-limit N` to pick
-another limit, or `mcpsnoop --history-limit 0` to load the full history. Older
-sessions remain available through `mcpsnoop open <session-id>` and
-`mcpsnoop export <session-id>`.
+[All guides](README.md) · [Record a session](../README.md#record-a-session) · [Storage](POST_MORTEM.md) · [Capture format](CAPTURE_FORMAT.md)
 
-The history limit bounds how many sessions are loaded. Inside a session, the live
-TUI is bounded twice over, because a hub left watching a chatty server otherwise
-grows until it is killed. It keeps at most 64 MiB of frame bodies, releasing the
-oldest first, and at most 200,000 frames, dropping the oldest entirely past that.
-The first bound is what a capture of large payloads runs into and the second what
-a long stream of small notifications does.
+<details>
+<summary>How mcpsnoop records and displays a session</summary>
 
-Neither bound changes an answer. A frame whose body was released keeps its row,
-its verdict and its place in the timeline, and its inspector says the body is
-gone rather than showing an empty frame. A frame that was dropped outright takes
-its tool call's statistics with it into the running totals first, so the tool
-summary and what the server costs you in context describe every call the session
-made, not only the recent ones. The stream footer says how many older frames are
-on disk only, and `r` refuses a frame whose params it no longer holds rather than
-replaying something else.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
+    <img alt="mcpsnoop forwards messages between the MCP client and server, saves a local JSONL file and streams a copy to the live terminal view" src="../assets/architecture-light.svg" width="640">
+  </picture>
+</p>
 
-`mcpsnoop open <session-id>` reads the log and holds all of it, and exporting
-from the TUI reads the log too, so neither is bounded. `check`, `export` and
-`diff` build an unbounded store on purpose, since a gate that under-reports on a
-large capture is worse than one that uses the memory.
+</details>
 
-The history limit bounds what is loaded. `mcpsnoop prune` bounds what is kept.
-It deletes saved session logs older than a cutoff, and never runs on its own.
+## Memory and storage limits
+
+| Resource | Default limit | What happens at the limit |
+| --- | --- | --- |
+| History on startup | 100 sessions | Older files remain on disk. Use `--history-limit N` or `0` for all sessions. |
+| Frame bodies per live session | 64 MiB | Oldest bodies are released first. Rows and verdicts remain visible. |
+| Frames per live session | 200,000 | Older rows leave the view. Running totals still include their calls. |
+
+The footer counts frames available only on disk. The inspector marks released bodies. Replay with `r` requires the original parameters.
+
+`open`, `check`, `export` and `diff` read full logs. A terminal export also reads the file. Allow enough memory for large traces.
+
+### Remove old sessions
+
+`prune` runs only when requested. Start with a dry run.
 
 ```bash
 mcpsnoop prune --older-than 30d --dry-run   # list what would go, remove nothing
