@@ -6,7 +6,7 @@
 
 **Catch breaking changes in MCP servers.** Record a real client session once. Replay it against your next build in CI to spot changed tools, failed calls and slower responses without running the model again.
 
-[Demo](#try-it-now) · [Quick start](#quick-start-with-your-own-server) · [GitHub Action](#the-github-action) · [Docs](#documentation)
+[Demo](#try-it-now) · [Quick start](#quick-start-with-your-own-server) · [GitHub Action](#the-github-action) · [Docs](docs/README.md)
 
 <a id="the-problem"></a>
 
@@ -171,6 +171,8 @@ mcpsnoop forwards JSON-RPC traffic between your client and server and saves a lo
 <a id="agents"></a>
 
 ## Documentation
+
+[Browse all guides and references](docs/README.md)
 
 | Task | Guide |
 | --- | --- |

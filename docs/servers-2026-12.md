@@ -1,13 +1,19 @@
 # What an MCP server sends before its first call
 
-The Docker images were measured on 12 December 2026 and the newest releases again on 26 December, since several of those ship weekly. Both runs used [mcpsnoop](../README.md) 0.29.0, a proxy that sits between an MCP client and a server and keeps every frame. I recorded 32 of the most-pulled servers (14.5 million pulls between them) and the newest release of 22 of them. What follows is what a person who attaches one of these servers runs into, with numbers, and what can be done about each. The method and its limits are at the end.
+I used mcpsnoop 0.29.0 to record tool discovery on 32 popular Docker images on 12 December 2026. On 26 December I repeated the measurement for 22 upstream releases. The Docker images had 14.5 million pulls between them. These figures describe the versions tested on those dates.
 
-## Do this
+[All guides](README.md) · [Method](#method) · [Limits](#limits) · [Reproduce](#reproduce-it-on-a-server-you-use) · [Full table](#the-full-table)
 
-1. **Look at what the server sends before you attach it.** A client that loads every tool upfront puts up to 41K tokens in front of the model before anything is called. Six current releases are over 10K each.
-2. **Ask the server for fewer tools if it has a way to do that.** GitHub's goes from 48 tools to 20 with one variable.
-3. **Installed it from Docker's MCP catalog? Install it from npm or PyPI instead.** Those images are 170 to 602 days old, and none of the 22 I could compare is the project's current release.
-4. **Every call asks for approval?** The server ships no annotations. Four current releases still ship none.
+<a id="do-this"></a>
+
+## Findings
+
+| Observation | What to check |
+| --- | --- |
+| Six upstream releases exceeded an estimated 10K tokens each. The largest reached about 41K. | [How many definitions does the client load?](#1-what-the-server-sends-before-the-first-call) |
+| GitHub's server could reduce its tool list from 48 to 20 with one setting. | [Can you enable a smaller tool set?](#what-you-can-do) |
+| Four upstream releases provided no tool annotations. | [How does the client handle approvals?](#2-every-call-asks-for-approval) |
+| All 22 comparable images lagged behind the upstream release at measurement time. | [Which version did you install?](#4-is-what-you-installed-current) |
 
 ## 1. What the server sends before the first call
 
@@ -157,18 +163,14 @@ The same pull request adds the `revision` signal, which turns the "2026 revision
 
 ## Reproduce it on a server you use
 
-```bash
-mcpsnoop -- <server command>
-```
-
-Press `s` for the tool summary. It lists every definition with its weight, heaviest first, under a `definitions` line for the total. For a script:
+[Record the tool listing](../README.md#record-a-session) from a server you trust. Press `s` for its heaviest definitions or run these commands on the saved capture.
 
 ```bash
-mcpsnoop export -T json | jq '.summary.definitions'
-mcpsnoop check --max-tool-def-bytes 25000 --max-tools 40 --fail-on annotations,instruction,injection <capture>
+mcpsnoop export -T json session.jsonl | jq '.summary.definitions'
+mcpsnoop check --max-tool-def-bytes 25000 --max-tools 40 --fail-on annotations,instruction,injection session.jsonl
 ```
 
-The budgets are yours to set. `revision` is in 0.31.0. So is `mcpsnoop --check -- <server command>`, which runs the check on the session it has just recorded, and a skill that teaches an agent the whole of this page's workflow: `npx skills add kerlenton/mcpsnoop`. The client I used for the audit is not in the repository yet. Ask, and I will publish it.
+These example [budgets](checks/BUDGETS.md) are adjustable. The [agent skill](AGENTS.md) covers the same workflow. The original audit client was separate from this repository.
 
 ## The full table
 

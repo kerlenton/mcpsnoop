@@ -1,36 +1,26 @@
-# Trying mcpsnoop for real
+<a id="trying-mcpsnoop-for-real"></a>
 
-You don't need to write a server. Wrap a **published** one with `mcpsnoop` and
-drive it with your own client. The `everything` test server works best. Its tools
-have no local equivalent, so the client has to call them over MCP. A filesystem
-server is a poorer choice, because clients like Claude or Cursor often use their
-own native file tools and you would see only the handshake.
+# Try a published MCP server
+
+Use the Everything test server to see a real handshake and tool calls. For a local walkthrough that needs no client or model, [run the demo](../README.md#try-it-now).
+
+[All guides](README.md) · [Setup](#setup) · [Watch](#watch-it-live) · [Clean up](#clean-up)
 
 ## Setup
 
-[Install mcpsnoop](../README.md#install) with npm, Homebrew or Go, or
-download a prebuilt binary. Make sure `mcpsnoop` is on your PATH.
+Install [mcpsnoop](../README.md#install) and Node.js with npm. Make sure the client can find `mcpsnoop` and `npx`. Choose **one** setup below. Only launch packages you trust.
 
-Wrap the server with mcpsnoop in your client. For Claude Code, one command does
-it.
+### Claude Code
 
 ```bash
 claude mcp add everything -- mcpsnoop -- npx -y @modelcontextprotocol/server-everything
 ```
 
-Nothing here needs mcpsnoop installed globally. `npx mcpsnoop -- <server>` works
-the same way, which is worth knowing when you paste a wrap into someone else's
-setup instructions.
+If you already have an entry called `everything`, use the existing-entry instructions below.
 
-For Claude Desktop, add the server to your `claude_desktop_config.json` as usual,
-then let mcpsnoop make the same wrap for you.
+### A client with JSON configuration
 
-```bash
-mcpsnoop wrap everything
-```
-
-That backs the config up to `claude_desktop_config.json.mcpsnoop.bak` and
-rewrites only the `everything` entry, into this.
+Merge this entry into the existing `mcpServers` object. Use an absolute path for `command` if your desktop client has a different PATH. For a temporary setup without a global install, use `npx` as the command and prepend `"-y", "mcpsnoop"` to the arguments.
 
 ```json
 {
@@ -43,40 +33,31 @@ rewrites only the `everything` entry, into this.
 }
 ```
 
-`command` gets the full path to the mcpsnoop binary rather than the bare name
-above, because Claude Desktop launches servers with the desktop session's PATH,
-which usually does not include `~/go/bin`. Editing the file by hand works just as
-well. When you're done, `mcpsnoop unwrap everything` puts it back, and removes the
-backup once no server is wrapped any more. Restart Claude Desktop after either,
-since MCP servers are launched once at startup.
+### An existing entry
 
-Inside a rewritten entry the keys come back in alphabetical order, and every other
-byte of the file is left as it was. `mcpsnoop help wrap` describes both.
+```bash
+mcpsnoop wrap everything --dry-run
+mcpsnoop wrap everything
+```
 
-Add the server to Claude Code, Cursor or GitHub Copilot the same way and name
-the client: `mcpsnoop wrap everything --client claude-code`. `--scope project`
-edits the `.mcp.json` a team shares, or `.cursor/mcp.json` for Cursor, and writes
-the bare name `mcpsnoop` there, so every machine that checks the project out has
-to find it on its own PATH.
+The default client is Claude Desktop. mcpsnoop backs up `claude_desktop_config.json` with a `.mcpsnoop.bak` suffix, updates the selected entry and uses the binary's full path. Keys inside the edited entry may change order.
+
+Use `--client claude-code`, `--client cursor` or `--client copilot` for other clients. Check `mcpsnoop help wrap` before using `--scope project`. Project scope does not create a backup. Shared entries use a bare command, so every contributor needs `mcpsnoop` on PATH.
 
 ## Watch it live
 
-1. Run `mcpsnoop` in one terminal. The TUI opens and waits for MCP traffic.
-2. Start a **new** client session, since MCP servers load at session start. The
-   `everything` session shows up live with the handshake.
-3. Ask the client to exercise the tools.
+1. Run `mcpsnoop` in a terminal. Keep the default state directory for both processes.
+2. Restart the client and start a new conversation. Look for a session with a handshake.
+3. Ask the client to use the test server.
 
-   > Use the everything MCP server to echo a short message, add 40 and 2, then
-   > run its long-running operation.
+   > Use the everything MCP server to echo a short message, add 40 and 2, then run its long-running operation.
 
-4. Drill into a frame with `enter`, filter with `/`, inspect capabilities with
-   `c`, see what servers asked the user for with `l`, replay a call with `r`,
-   or edit its params and replay with `R`. A session captured over HTTP needs
-   `mcpsnoop open --replay-target <url>` before `r` will send anywhere, since a
-   capture records the endpoint stripped of anything credential-shaped.
+4. Open the session with `Enter` and filter with `/` followed by `method:tools/call`. Open a request and press `x` for its reply.
 
-Frames stream in as the client works. The quick calls come back OK, and the long
-one sends progress notifications and shows a visibly higher latency.
+Expect quick replies for the first calls and progress notifications for the longer one. If you see only a handshake, make sure the client actually called a server tool.
 
-The shim your client spawns and the TUI both use the default home, so they find
-each other with no wiring. Leave `MCPSNOOP_HOME` unset.
+## Clean up
+
+If you used `wrap`, run `mcpsnoop unwrap everything` with the same client and scope. The backup is removed when the last entry is unwrapped. If you added a new test entry manually or with the client CLI, remove just that entry. Restart the client.
+
+[Open the saved session](POST_MORTEM.md) · [Record your own server](../README.md#record-a-session)

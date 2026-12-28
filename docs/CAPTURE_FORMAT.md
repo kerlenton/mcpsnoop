@@ -1,40 +1,21 @@
 # The capture format
 
-Every session mcpsnoop records is saved as a capture, a JSON Lines file with one
-envelope per line. An envelope is one thing mcpsnoop saw, which is a JSON-RPC
-frame from the client or the server, a line the server wrote to stderr, or the
-session's own description. `check`, `export`, `open`, `diff`, `mock`, `stats` and
-`clients` all read captures, and so can anything else. This page is the contract
-for doing that, and [capture.schema.json](capture.schema.json) is the same
-contract as a JSON Schema for one envelope.
+A JSONL capture stores one envelope per line. Each envelope represents an observed message, transport event, stderr line or session description. Use the [JSON Schema](capture.schema.json) to validate a single envelope.
+
+[All guides](README.md) · [Reader rules](#reading-a-capture) · [Fields](#the-envelope) · [stdio](#on-stdio) · [HTTP](#on-http) · [Examples](#examples)
 
 ## What stays stable
 
-- A field keeps its meaning. A release that needs to say something new adds a
-  field rather than reusing one.
-- Fields are only ever added, so ignore the ones you do not know.
-- An absent field was not recorded. Either it does not apply to that envelope or
-  the capture is older than the field, and the Since column below says which
-  release started writing each one.
-- `direction` and `transport` may gain values. Skip an envelope whose value you
-  do not know rather than rejecting the whole capture.
-
-There is no version number. Which fields are present says how a capture was
-made.
+- Fields keep their meanings. Ignore new fields you do not recognize.
+- An absent field was never recorded. Check the **Since** column for older captures.
+- Skip envelopes with unknown `direction` or `transport` values.
+- There is no file version number. Detect features by field presence.
 
 ## Where captures come from
 
-`mcpsnoop -- <server>` writes one file per run, named `<session-id>.jsonl`, in
-the sessions directory, and [Review past sessions](POST_MORTEM.md) says where
-that is. `--trace-file <path>` writes it to a path you choose instead, making
-the directory when it is missing. `mcpsnoop http` writes into the sessions
-directory and takes `--trace-file` too.
+Both the stdio wrapper and the HTTP proxy normally write one file per session. [Find a saved recording](POST_MORTEM.md#where-session-logs-live) or use `--trace-file` for a custom path. Reusing a path appends sessions. `check` reads all of them and `export` selects the first.
 
-A run appends and never rewrites a line it has written, so a `--trace-file`
-reused across runs holds several sessions one after another. `check` checks
-every session in every file it is given, and `export` writes the first.
-
-The session id is `<label>-<pid>-<random hex>`. Treat it as an opaque name.
+Treat the session ID (`<label>-<pid>-<random hex>`) as opaque.
 
 ## Reading a capture
 

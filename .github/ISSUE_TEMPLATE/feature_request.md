@@ -4,15 +4,13 @@ about: Suggest an idea or improvement
 labels: enhancement
 ---
 
-<!-- mcpsnoop is focused on CI checks and OpenTelemetry right now, and the
-terminal UI and mock are feature-complete. "Where help is welcome" in
-CONTRIBUTING.md says more. -->
+**What are you trying to do?**
+<!-- Describe a concrete workflow and where it gets difficult. -->
 
-**The problem**
-<!-- What are you trying to do that mcpsnoop makes hard or impossible today? -->
+**What would help?**
+<!-- Show the expected behavior or a sample command and output. -->
 
-**What you'd like**
-<!-- The behaviour or feature you have in mind. -->
+**What have you tried?**
+<!-- Optional. Describe any workaround and its limitations. -->
 
-**Alternatives you've considered**
-<!-- Optional, other ways you've thought about solving this. -->
+See [current priorities](https://github.com/kerlenton/mcpsnoop/blob/main/CONTRIBUTING.md#where-help-is-welcome) before starting a larger change.

@@ -1,46 +1,37 @@
 # mcpsnoop
 
-**Wireshark for MCP.** A transparent proxy that shows every real tool call
-between your AI client and your MCP servers, live in your terminal.
+**Catch breaking changes in MCP servers.** Record a session with a real client and replay it against your next build. The npm package runs the same Go binary as the standalone release.
 
-No Go toolchain needed. Put it in front of the server you are writing and watch
-the wire.
+## Try it now
 
 ```bash
-npx mcpsnoop -- node build/index.js
+npx -y mcpsnoop demo
 ```
 
-Everything the client and the server say to each other goes through, unchanged,
-and shows up in the UI. Open it in another terminal.
+The scripted demo needs no API key or model. Press `Enter`, `G` and `Enter` to inspect the intentional failure. Use `x` to switch between the request and reply.
+
+## Record and replay
+
+Install the CLI if you use it regularly.
 
 ```bash
-npx mcpsnoop
+npm install -g mcpsnoop
 ```
 
-For a streamable-HTTP server, run it as a reverse proxy instead.
+[Wrap your server in the MCP client](https://github.com/kerlenton/mcpsnoop#record-a-session). Run `mcpsnoop` in a terminal and press `y` on the session to copy its log path.
+
+Review the recording before saving it as `tests/mcp/session.jsonl`. Use synthetic data and an isolated test server. Replay can repeat writes.
 
 ```bash
-npx mcpsnoop http --target http://localhost:3000/mcp --listen :7000
+mcpsnoop replay tests/mcp/session.jsonl --out replayed.jsonl --exit-code -- node dist/index.js
 ```
+
+A regression returns exit code `1`. Check the new session independently with `mcpsnoop check replayed.jsonl`.
 
 ## What this package is
 
-The binary is written in Go. This package ships none of it. The six platform
-packages under the `@mcpsnoop` scope each carry one build, and npm installs the
-single one that matches your machine. So there is no download step at install
-time, nothing to unblock in a proxy, and it works under `--ignore-scripts`.
-
-Supported are macOS, Linux and Windows on x64 and arm64. On anything else,
-install from source.
-
-```bash
-go install github.com/kerlenton/mcpsnoop/cmd/mcpsnoop@latest
-```
+npm selects one of six optional `@mcpsnoop` packages for macOS, Linux or Windows on x64 or arm64. The launcher needs no Go toolchain or postinstall download and works with `--ignore-scripts`.
 
 ## Documentation
 
-The full README, including what the UI shows, the recording format, and
-`mcpsnoop check` for CI, is at
-[github.com/kerlenton/mcpsnoop](https://github.com/kerlenton/mcpsnoop).
-
-MIT licensed.
+[All guides](https://github.com/kerlenton/mcpsnoop/tree/main/docs) · [Streamable HTTP](https://github.com/kerlenton/mcpsnoop/blob/main/docs/sessions/CONNECTIONS.md) · [CI](https://github.com/kerlenton/mcpsnoop/blob/main/docs/CI.md) · [Other install options](https://github.com/kerlenton/mcpsnoop#install) · [MIT](https://github.com/kerlenton/mcpsnoop/blob/main/LICENSE)

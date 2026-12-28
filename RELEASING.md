@@ -1,166 +1,81 @@
 # Releasing
 
-A release is a pushed tag, and one commit before it. GitHub Actions takes over
-from the tag.
+Pushing a version tag starts the [release workflow](.github/workflows/release.yml). GoReleaser publishes GitHub archives and checksums first. The npm job packages the same binaries. The Marketplace listing is a separate manual step.
+
+[Stable release](#stable-release) · [npm](#npm) · [Prereleases](#prereleases) · [Marketplace](#github-marketplace) · [Site](#landing-page)
+
+## Stable release
+
+Choose a full stable tag under the [versioning policy](CONTRIBUTING.md#versioning). Start with a clean checkout. Set `TAG` to the **new** tag before running these commands.
 
 ```bash
-git switch main && git pull
-make release-prep TAG=vX.Y.Z
-git commit -am "docs: point at vX.Y.Z"
-git push
-git tag vX.Y.Z
-git push origin vX.Y.Z
+git switch main
+git pull --ff-only
+git status --short
+make release-prep TAG="${TAG:?Set TAG to the next stable release tag}"
+git diff
+make check
 ```
 
-Run `make release-prep` before tagging. It updates the action references in
-`README.md`, `docs/CI.md`, `docs/DEBUGGING.md` and the skill, the npm version
-in the CI walkthrough, the example in `action.yml` and both plugin manifests.
-The action uses the full tag. npm and the plugin manifests omit the leading
-`v`. Review the diff and publish the matching tag promptly so readers can
-use the examples.
+Review the complete diff. The [Makefile](Makefile) updates references in the README, CI and debugging guides, agent skill, `action.yml` and both plugin manifests. The action uses the full tag. The npm example and plugin versions omit the leading `v`.
 
-The [release workflow](.github/workflows/release.yml) runs GoReleaser. It
-cross-compiles the binaries, builds the archives and `checksums.txt`, and
-publishes a GitHub Release. That half needs only the default `GITHUB_TOKEN`.
+After review, publish the matching tag promptly so readers can use the new examples.
+
+```bash
+git commit -am "docs: point at ${TAG:?Set TAG first}" &&
+git push origin main &&
+git tag "$TAG" &&
+git push origin "$TAG"
+```
+
+Confirm the release contains the archives and `checksums.txt`. Check the npm job and publish the [Marketplace listing](#github-marketplace).
 
 ## npm
 
-A second job then publishes the same release to npm, so that
-`npx mcpsnoop -- node build/index.js` works without a Go toolchain. It needs no
-secret either. Each of the seven packages names this workflow in this repository
-as its [trusted publisher](https://docs.npmjs.com/trusted-publishers), so the
-runner mints a short-lived OIDC token for the publish and npm attaches the
-provenance attestation on its own. There is no long-lived npm credential to
-leak, rotate, or let expire.
+Six platform packages carry one binary each. The `mcpsnoop` launcher depends on them and ships last. npm selects the appropriate optional dependency using `os` and `cpu`. Installation works with `--ignore-scripts`.
 
-That is why the job runs node 24 rather than the 22 that CI runs. Authenticating
-by OIDC needs npm 11.5.1 or later, and node 22 still carries npm 10. A step
-checks the runner's npm before the publish, so that cause is ruled out up front.
+The workflow verifies all six archives against the published checksums, uses `npmpack -print-order` for publication order and requests provenance. It uses Node.js 24 and checks for npm 11.5.1 or newer. Each package has a [trusted publisher](https://docs.npmjs.com/trusted-publishers) for this workflow.
 
-Which leaves the trusted publisher itself as what a 401 or 404 at the publish
-means. npm's OIDC exchange is documented never to throw, so a publisher pinned
-to the wrong workflow filename, or scoped to a GitHub environment this job never
-enters, or missing `npm publish` under allowed actions, produces silence and then
-an unhelpful status from the registry. Check the seven configurations on
-npmjs.com before suspecting anything in this repository. The publish keeps
-`--provenance` for the same reason: provenance is generated inside the success
-branch of that exchange, so asking for it outright turns a silent failure into a
-failed publish rather than a published version nobody can verify.
+### Recover a partial publication
 
-The job downloads the archives the release just published, checks each one
-against the `checksums.txt` published beside it, and packs those exact bytes. So
-the binary someone gets from npm is provably the binary on the releases page,
-and the attestation records that it was built by this workflow rather than
-uploaded from somebody's laptop.
+1. Keep the original tag and GitHub Release. Published npm versions cannot be replaced.
+2. For a 401 or 404, check all seven publisher settings. Verify `kerlenton/mcpsnoop`, `release.yml`, environment restrictions and publish permissions.
+3. Run the release workflow manually with the original `tag` input. The manual path runs the npm job alone and skips versions already published.
+4. Confirm all six platform packages and the launcher are available under the expected dist-tag.
 
-Seven packages go out. Six carry one binary each and name the machine they are
-for through npm's `os` and `cpu` fields, and the seventh is the thin `mcpsnoop`
-package that holds the launcher and lists the other six as optional dependencies.
-npm installs whichever one matches and skips the rest, which is why there is no
-download step at install time and why it works under `--ignore-scripts`.
+### Inspect packages locally
 
-The order matters and `npmpack -print-order` decides it. The root package
-resolves to the other six, so it goes last.
+Set `TAG` to an existing release. These commands download the assets and build packages locally without publishing.
 
-Nothing here can be taken back. **npm does not let a published version be
-replaced**, and unpublishing is restricted to a 72 hour window. The packaging
-step refuses to write anything unless all six archives are present and match
-their checksums, for that reason. If the npm half fails after the GitHub Release
-is out, do not re-tag. Re-run the `npm` job on its own from the Actions tab with
-`workflow_dispatch`, giving it the same tag. It skips whatever is already on the
-registry, so a publish that died partway through picks up where it stopped.
+```bash
+gh release download "${TAG:?Set TAG first}" --dir dist --pattern 'mcpsnoop_*' --pattern 'checksums.txt'
+go run ./cmd/npmpack -version "$TAG" -dist dist -out dist/npm
+```
+
+If you rename the workflow, update every trusted publisher. A new platform package needs an initial publish before publisher configuration. Remove any temporary granular publish token immediately afterwards.
 
 ## Prereleases
 
-A prerelease is a tag with a semver prerelease part, and it must be spelled
-`-rc.N`. Both halves of the release then keep it away from the people who did not
-ask for it. npm publishes it under the `next` dist-tag, so `npx mcpsnoop` stays
-on the last stable version, and the publish step refuses to run if those two
-disagree. GoReleaser flags the GitHub Release a prerelease, and GitHub will not
-give the Latest badge to one.
-
-The spelling is not cosmetic. mcpsnoop is in homebrew-core with autobump on and
-no `livecheck` block, so the only thing keeping a prerelease out of
-`brew install mcpsnoop` is Homebrew's list of unstable keywords, which contains
-`rc` but not `next`. A tag spelled `v1.0.0-next.1` would be bumped to every
-Homebrew user.
-
-Four more things are true of a prerelease and worth knowing before cutting one.
-
-**It is as permanent as a final release.** npm's 72 hour unpublish window only
-applies while nothing in the registry depends on the package, and the root
-package lists all six platform packages. The moment the seventh publish lands,
-the six each have a public dependent, so a withdrawal has to run in the reverse
-of the publish order, root first.
-
-**Do not put the final tag on the rc's commit.** `git:prerelease_suffix` in
-`.goreleaser.yaml` makes git sort the final above the rc, so this is handled, but
-the failure it prevents is quiet: GoReleaser would take the rc as the current tag
-and rebuild it, and the npm job would then look for a release that was never
-created.
-
-**The final release's notes will start from the rc, not from the last stable
-version**, because `github-native` generates them for the range since the nearest
-preceding tag. Set `GORELEASER_PREVIOUS_TAG` in the goreleaser job for that
-release, or fix the notes by hand afterwards.
-
-**Retire the `next` dist-tag** once the final version is out, or `npm i
-mcpsnoop@next` keeps installing a release candidate nobody supports.
+- Use the form `v1.0.0-rc.1`. The `rc` keyword keeps the tag out of Homebrew stable updates. Keep `make release-prep` and the public examples on the stable version.
+- Confirm GitHub marks the release as a prerelease and npm uses `next`. Avoid a prerelease as a package's first publication.
+- Treat every publication as permanent. The launcher depends on all six platform packages. Any permitted withdrawal must start with the launcher.
+- Use a new commit for the stable release. Review generated notes against the previous stable tag. Set `GORELEASER_PREVIOUS_TAG` in the release job or edit the notes if the range starts at the candidate.
+- After publishing the final version, set `TAG` to the stable tag and move `next` to that version for all seven packages.
 
 ```bash
 for p in $(go run ./cmd/npmpack -print-order); do
-  npm dist-tag add "$p@X.Y.Z" next
+  npm dist-tag add "$p@${TAG#v}" next
 done
-```
-
-Do not make the *first* release of a package a prerelease. npm's handling of
-`latest` on a package that has never been published is not documented, and the
-first release is the one time there is no existing `latest` to protect.
-
-Adding a platform, or moving the workflow to another filename, means visiting
-all seven packages under Settings and Trusted publishing on npmjs.com. The
-trusted publisher is pinned to `release.yml` in `kerlenton/mcpsnoop` by name, so
-a rename that looks harmless in the repository stops every publish. A new
-package also has to be given its trusted publisher, and that is only possible
-once it exists, so the very first publish of one needs a granular token with
-publish rights, deleted again straight after.
-
-To see what would be published without publishing it, build the packages from a
-downloaded release.
-
-```bash
-gh release download vX.Y.Z --dir dist --pattern 'mcpsnoop_*' --pattern 'checksums.txt'
-go run ./cmd/npmpack -version vX.Y.Z -dist dist -out dist/npm
 ```
 
 ## GitHub Marketplace
 
-The repository root carries `action.yml`, so each release can also be published
-to the Marketplace. That part is manual and stays manual: GoReleaser creates the
-release through the API, and the "Publish this Action to the GitHub Marketplace"
-checkbox only appears when a release is edited in the web UI. Publishing also
-asks for two-factor authentication.
+Edit the published release in GitHub, select **Publish this Action to the GitHub Marketplace** and publish the update. Be ready to complete two-factor authentication. The action resolves pinned tags independently of this listing.
 
-So after a release lands, open it on the releases page, tick the box, and publish
-again.
+Keep `action.yml` and its `name` unchanged. The listing uses that name, the default branch README and the version selected for Marketplace. The [documentation test](action/tests/docs_test.sh) verifies the action pins, npm example and latest stable tag.
 
-The action resolves the tag in `uses:` directly from the repository.
-It runs even if you skip the Marketplace step. That step controls which
-version readers see on the listing.
+Avoid floating tags such as `v1`. Homebrew can interpret a bare major as a newer release than every `0.x` version.
 
-The listing uses the README from the default branch and the release version
-from the Marketplace. Run `make release-prep` to keep them aligned.
-`action/tests/docs_test.sh` checks that the README, the guides and the skill
-agree on the action version, that the npm example uses the same release,
-and that the README does not lag behind the newest stable tag fetched by CI.
+## Landing page
 
-The listing is keyed on the `name` field in `action.yml`, not on the repository,
-so that field must not change. Do not rename `action.yml` to `action.yaml`
-either, and do not create a floating major tag such as `v1`: Homebrew autobumps
-this project by reading raw git tags through `/\D*(.+)/`, which reads `v1` as
-version 1, above every 0.x release, and would bump every `brew install mcpsnoop`
-user to a tag that moves under them.
-
-Pick the version with [SemVer](https://semver.org), and see the full policy in
-[CONTRIBUTING](CONTRIBUTING.md#versioning). While on `0.x`, a `0.Y.0` bump may
-change behaviour and a `0.y.Z` bump is bug fixes only.
+The [Pages workflow](.github/workflows/pages.yml) publishes only `site/` on changes there or to the workflow itself on `main`. It can also run manually on `main`. No release tag or npm publication is required.

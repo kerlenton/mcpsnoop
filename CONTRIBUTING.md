@@ -1,103 +1,65 @@
 # Contributing to mcpsnoop
 
-Thanks for taking the time to help. Bug reports, feature ideas, and pull
-requests are all welcome, and the section below says where they help most.
+[Run the project](#getting-started) · [Check a change](#before-you-open-a-pull-request) · [Release policy](#versioning) · [Report a bug](#reporting-bugs-and-proposing-features)
 
 ## Where help is welcome
 
-mcpsnoop is focused on two jobs right now. One is failing CI on what an MCP
-server did on the wire, and the other is exporting that as OpenTelemetry. A new
-`check` signal, a fix that brings the spans closer to the
-[semantic conventions for MCP](https://github.com/open-telemetry/semantic-conventions-genai/tree/main/model/mcp),
-or a transport rule the specification makes checkable is the most likely to land.
+The priorities are [CI checks](docs/CI.md) on recorded traffic and [OpenTelemetry exports](docs/OPENTELEMETRY.md). Useful additions include new check signals, testable transport rules and closer alignment with the [MCP semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai/tree/main/model/mcp).
 
-The terminal UI and `mcpsnoop mock` are feature-complete for now. Bug fixes there
-are welcome. New features there will usually be declined, however good they are,
-because reviewing them takes the time those two jobs need.
-
-For anything bigger than a bug fix, open an issue first and wait for a reply
-before writing code, so that nobody spends a weekend on a pull request that was
-never going to be merged.
+Bug fixes are welcome across the project. The terminal UI and `mcpsnoop mock` are feature-complete for now. For changes larger than a bug fix, open an issue and wait for feedback before writing code.
 
 ## Getting started
 
-You need Go 1.26 or newer.
+Use Go 1.26 or newer, Git and Make. The action and plugin tests also use Bash and Node.js. CI uses Node.js 22.
 
 ```bash
-git clone https://github.com/kerlenton/mcpsnoop && cd mcpsnoop
-make build        # builds ./mcpsnoop
-./mcpsnoop        # runs the TUI
+git clone https://github.com/kerlenton/mcpsnoop
+cd mcpsnoop
+make build
+./mcpsnoop demo
 ```
 
-To see real traffic while hacking, wrap a published server and drive it with a
-real client. See [Trying mcpsnoop for real](docs/TRY_IT.md).
+For real traffic, [wrap a test server](docs/TRY_IT.md) or [run the client matrix](clientmatrix/README.md).
 
 ## Before you open a pull request
-
-Run the full gate and make sure it is green.
 
 ```bash
 make check
 ```
 
-That runs `gofmt -s`, `go vet`, [staticcheck](https://staticcheck.dev), and the
-test suite under the race detector, the same checks CI runs. A focused unit test
-for new behaviour is appreciated. Most packages already have one to copy the
-style from.
+This checks formatting, vet across platforms, staticcheck, the action scripts, documentation pins, the OpenCode plugin and Go tests with the race detector. Include focused tests for new behavior.
 
-CI also runs the HOL plugin scan, the same one the awesome-ai-plugins catalog
-runs on mcpsnoop. It reads a name like `secret`, `token` or `password` followed
-by a quoted string as a hardcoded secret, tests included, so a value a test
-asserts never leaks is named `canary` here. A failing scan names the files behind
-it in the job log.
+CI also scans the plugin for hardcoded secrets. Use synthetic test data. The scanner can flag quoted strings assigned to names such as `token` or `password`, even in tests. Check the job log for the affected file.
 
 ## Code style
 
-- Idiomatic, modern Go. Prefer `any` over `interface{}`, the `slices` and `cmp`
-  helpers, and built-in `min`/`max`. staticcheck enforces a lot of this.
-- Keep packages small and single-purpose. The proxy never interprets traffic,
-  the store does all correlation, and the TUI only renders snapshots. Please keep
-  those seams clean.
-- The transparency contract in `internal/proxy` is load-bearing. Observation is
-  best-effort and must never block, reorder, or alter the proxied bytes. Treat it
-  as invariant.
-- Comments explain *why*, not *what*. Match the surrounding tone.
+- Keep the proxy transparent. Observation must never block, reorder or change proxied bytes.
+- Keep correlation in the store and render snapshots in the TUI.
+- Prefer modern Go idioms such as `any`, `slices`, `cmp` and built-in `min` and `max`.
+- Explain the reasoning behind non-obvious decisions.
 
 ## Commits and pull requests
 
-- Work on a branch and open a PR against `main`. CI runs on every PR.
-- One logical change per PR. Smaller is easier to review and merge.
-- Write commit subjects as [Conventional Commits](https://www.conventionalcommits.org).
-  Use a prefix like `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, or
-  `ci:`. The release changelog is generated from these, and the prefix also
-  signals whether a change is a feature or a fix, which feeds the versioning
-  below.
+- Open a focused PR against `main`. Describe the behavior and how you tested it.
+- Use [Conventional Commits](https://www.conventionalcommits.org) such as `feat:`, `fix:` or `docs:`. Release notes use these subjects.
+- Update the relevant [guide](docs/README.md) when behavior changes. Preserve links to existing sections. The landing page links directly to the [CI replay example](docs/CI.md#replay-a-recording-against-every-build).
 
 ## Versioning
 
-mcpsnoop follows [Semantic Versioning](https://semver.org), with tags shaped like
-`vMAJOR.MINOR.PATCH` and the usual pre-1.0 rules.
+Use [Semantic Versioning](https://semver.org) with full `vMAJOR.MINOR.PATCH` tags.
 
-- **While `0.x`** the tool is still stabilising. A **minor** bump like `0.Y.0`
-  may change user-facing behaviour such as CLI flags, keybindings, the on-disk
-  log format, or the protocol between the shim and hub. A **patch** bump like
-  `0.y.Z` is reserved for bug fixes and backward-compatible additions.
-- **From `1.0.0` on**, breaking changes go in a **major** bump, new features in a
-  **minor**, and fixes in a **patch**.
+| Release line | Policy |
+| --- | --- |
+| `0.x` | Minor releases may change flags, keys, capture format or the shim protocol. Patches contain fixes and compatible additions. |
+| `1.0.0` onward | Major releases can break compatibility, minor releases add features and patches fix bugs. |
 
-A prerelease tag must be spelled `-rc.N`, as in `v1.0.0-rc.1`. Homebrew keeps
-prereleases out of `brew install mcpsnoop` with a list of keywords that contains
-`rc` and not, say, `next`, so a differently spelled tag would be bumped to every
-Homebrew user.
-
-A release is cut by pushing a version tag. See [RELEASING.md](RELEASING.md) for
-the steps, and for what else is true of a prerelease.
+Use `-rc.N` for release candidates so Homebrew recognizes them as prereleases. See the [release checklist](RELEASING.md).
 
 ## Reporting bugs and proposing features
 
-Open an [issue](https://github.com/kerlenton/mcpsnoop/issues). For a bug, the
-most useful thing you can include is the exact server command you wrapped and the
-relevant frames. In the TUI, `y` copies a frame's JSON to your clipboard.
+Open an [issue](https://github.com/kerlenton/mcpsnoop/issues). Include the transport, versions, sanitized server command and smallest useful [reviewed excerpt](docs/REDACTION.md). Press `y` on a frame to copy its JSON.
+
+[Report vulnerabilities privately](SECURITY.md).
 
 ## License
 

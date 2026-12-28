@@ -1,8 +1,8 @@
 # Agents and mcpsnoop
 
-An agent that has to debug, test or review an MCP server can drive mcpsnoop
-itself. Nothing on this page needs a terminal, a model or an API key: each
-command prints a verdict and exits with a code.
+Use the skill to let an agent inspect recordings or test a server. Use the OpenCode plugin to record local stdio sessions automatically.
+
+[All guides](README.md) · [Skill](#the-skill) · [Claude Code](#claude-code) · [OpenCode](#opencode) · [Other clients](#any-other-client)
 
 ## The skill
 
@@ -10,26 +10,20 @@ command prints a verdict and exits with a code.
 npx skills add kerlenton/mcpsnoop
 ```
 
-[The skill](../skills/mcpsnoop/SKILL.md) teaches an agent the whole workflow:
-wrap the server with `--check`, pipe the JSON-RPC requests into it, read the
-exit code, and read the frames with `export` rather than guessing from logs. It
-is for any agent that reads `AGENTS.md` or `CLAUDE.md`.
+The [mcpsnoop skill](../skills/mcpsnoop/SKILL.md) walks an agent through recording, checking, inspecting and comparing sessions. The CLI can run headlessly. A server or client may still require its own credentials.
 
-The smallest version of it is a few lines to keep in either file:
+For an agent that reads `AGENTS.md` or `CLAUDE.md`, you can also add a short project instruction.
 
 ```markdown
-When an MCP server misbehaves, or has to be checked, use mcpsnoop (`npx -y mcpsnoop`).
-Run `mcpsnoop --check -- <server command>`, piping the JSON-RPC requests into it.
-Exit code 1 means findings, or a server that exited with 1; the last line says which.
-Read the frames with `mcpsnoop export -T text`. Do not guess from logs.
+When investigating an MCP failure, inspect a saved capture with
+`mcpsnoop check session.jsonl` and `mcpsnoop export -T text session.jsonl`.
+Cite the relevant request and response. Remove private arguments from excerpts.
+Use an isolated test server for replay because calls can repeat writes.
 ```
-
-The other exit codes are `0` for a pass and `2` for a run that could not check at
-all, which is not a pass. [Checking sessions in CI](CI.md) has all of them.
 
 ## Claude Code
 
-In Claude Code the plugin brings the same skill:
+The Claude Code plugin includes the same skill.
 
 ```bash
 claude plugin marketplace add kerlenton/mcpsnoop
@@ -38,12 +32,7 @@ claude plugin install mcpsnoop@mcpsnoop
 
 ## OpenCode
 
-In OpenCode nothing has to be edited. The plugin in
-[`plugins/opencode`](../plugins/opencode) starts every local stdio MCP server of
-the configuration through mcpsnoop, so every session is recorded from the first
-one on, and `mcpsnoop` with no arguments lists them beside the sessions of every
-other client. One file, no dependencies, and it leaves a server alone that
-already starts with mcpsnoop.
+[Install mcpsnoop](../README.md#install) and use a local checkout of the [plugin](../plugins/opencode). Add its absolute file URL to your OpenCode configuration.
 
 ```json
 {
@@ -51,17 +40,15 @@ already starts with mcpsnoop.
 }
 ```
 
-OpenCode takes a plugin from a local path or from npm, so until the plugin is
-published it needs a checkout. `MCPSNOOP_OPENCODE=off` leaves the servers as
-written for one run, and `MCPSNOOP_BIN` names the binary when it is not on PATH.
-Without mcpsnoop installed the servers start unwrapped and the plugin says so
-once, on stderr.
+The plugin wraps local stdio servers at launch. Remote servers and commands that already start with mcpsnoop stay unchanged. Run `mcpsnoop` to [find recorded sessions](POST_MORTEM.md).
+
+| Setting | Effect |
+| --- | --- |
+| `MCPSNOOP_OPENCODE=off` | Leave the servers unchanged for this run. |
+| `MCPSNOOP_BIN` | Use a specific binary when mcpsnoop is outside PATH. |
+
+If the binary is missing, the plugin reports it once on stderr and starts the servers normally.
 
 ## Any other client
 
-Every client that launches a stdio server, Codex and Gemini CLI among them, can
-be pointed at `mcpsnoop -- <server command>` in its own MCP configuration, and a
-client that reaches a server over Streamable HTTP goes through
-`mcpsnoop http --target <url>`. [Using mcpsnoop](USING.md#see-what-each-client-actually-sends)
-shows what `mcpsnoop clients` then reports about each of them by name and
-version.
+Configure [a stdio wrapper](../README.md#record-a-session) or [a local HTTP proxy](sessions/CONNECTIONS.md#run-as-an-http-proxy). Restart the client, reproduce the issue and [compare captured client behavior](sessions/HISTORY.md#client-behavior) by name and version.
