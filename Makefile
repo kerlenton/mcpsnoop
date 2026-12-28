@@ -86,6 +86,8 @@ fmt-check:
 # the other way first, and `TAG='v1.0.0; rm -rf /'` sailed past a case pattern
 # that looked strict: a shell glob is not a regex, and its * matches a semicolon
 # and a space as happily as a digit.
+RELEASE_DOCS := README.md docs/CI.md docs/DEBUGGING.md skills/mcpsnoop/SKILL.md
+RELEASE_FILES := $(RELEASE_DOCS) action.yml .claude-plugin/plugin.json plugins/opencode/package.json
 release-prep: export MCPSNOOP_RELEASE_TAG = $(TAG)
 release-prep:
 	@if [ -z "$$MCPSNOOP_RELEASE_TAG" ]; then \
@@ -95,12 +97,15 @@ release-prep:
 		printf 'TAG must be a full release tag such as v0.22.0, got "%s"\n' "$$MCPSNOOP_RELEASE_TAG" >&2; \
 		exit 1; \
 	}
-	@sed -i.bak -E "s|(kerlenton/mcpsnoop@)v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|g" README.md skills/mcpsnoop/SKILL.md
+	@sed -i.bak -E \
+		-e "s|(kerlenton/mcpsnoop@)v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|g" \
+		-e "s|(\"mcpsnoop@)[0-9]+\.[0-9]+\.[0-9]+(\")|\1$${MCPSNOOP_RELEASE_TAG#v}\2|g" \
+		$(RELEASE_DOCS)
 	@sed -i.bak -E "s|(for example )v[0-9]+\.[0-9]+\.[0-9]+|\1$$MCPSNOOP_RELEASE_TAG|" action.yml
 	@sed -i.bak -E "s|(\"version\": \")v?[0-9]+\.[0-9]+\.[0-9]+|\1$${MCPSNOOP_RELEASE_TAG#v}|" .claude-plugin/plugin.json plugins/opencode/package.json
-	@rm -f README.md.bak action.yml.bak .claude-plugin/plugin.json.bak skills/mcpsnoop/SKILL.md.bak plugins/opencode/package.json.bak
+	@rm -f $(addsuffix .bak,$(RELEASE_FILES))
 	@bash action/tests/docs_test.sh
-	@git --no-pager diff --stat README.md action.yml .claude-plugin/plugin.json plugins/opencode/package.json skills/mcpsnoop/SKILL.md
+	@git --no-pager diff --stat -- $(RELEASE_FILES)
 
 # The GitHub Action is shell, so the Go gate above cannot see it, and it is the
 # one part of this repository that runs on other people's machines. Its tests

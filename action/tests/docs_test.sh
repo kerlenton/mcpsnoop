@@ -3,10 +3,9 @@
 #
 # The listing's body is this repository's README, read from the default branch
 # rather than from a release, so what the page shows is whatever was merged last.
-# The README carries the `uses:` line twice, once near the top for someone who
-# arrived from the listing and once in the section explaining the inputs. Bumping
-# one and forgetting the other leaves the page telling two stories about which
-# release to pin, and the reader takes whichever they scroll to first.
+# The README shows how to replay a session and how to check an existing
+# recording. Both examples, the walkthroughs and the skill should agree on
+# the release a reader will install.
 #
 # It also insists the pin is not older than the newest release tag. Bumping it is
 # a step in RELEASING.md, and v0.22.0 and v0.23.0 both shipped with that step
@@ -36,7 +35,7 @@ distinct="$(printf '%s\n' "$pins" | sort -u | grep -c .)"
 
 if [ "$count" -lt 2 ]; then
 	bad "README.md carries $count pinned uses: lines" \
-		"it is meant to carry the quickstart one and the one beside the inputs"
+		"expected both the replay and the session examples"
 elif [ "$distinct" -ne 1 ]; then
 	bad "README.md pins more than one version of the action" \
 		"$(printf '%s\n' "$pins" | sort -u | tr '\n' ' ')" \
@@ -53,6 +52,26 @@ if printf '%s' "$first" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
 	ok "and pins a full release tag rather than a branch or a floating major"
 else
 	bad "README.md pins the action at \"$first\", which is not a full release tag"
+fi
+
+# Check every action example, including a placeholder next to a valid pin.
+# The version in the agent's npx arguments is the npm spelling of the tag.
+for doc in README.md docs/CI.md docs/DEBUGGING.md skills/mcpsnoop/SKILL.md; do
+	file="$here/../../$doc"
+	if ! awk -v expected="kerlenton/mcpsnoop@$first" '
+		$1 == "-" && $2 == "uses:" && $3 ~ /^kerlenton\/mcpsnoop(@|$)/ {
+			seen = 1
+			if ($3 != expected) wrong = 1
+		}
+		END { exit (!seen || wrong) }
+	' "$file"; then
+		bad "$doc must pin every mcpsnoop action step to $first"
+	fi
+done
+
+npm_pins="$(grep -oE '"mcpsnoop@[^"]*"' "$here/../../docs/CI.md" | sort -u)"
+if [ "$npm_pins" != "\"mcpsnoop@${first#v}\"" ]; then
+	bad "docs/CI.md must pin the npx package to mcpsnoop@${first#v}"
 fi
 
 # A checkout without tags skips rather than fails, since a missing tag list says

@@ -93,7 +93,7 @@ replay its client side against each build of your server.
 ```yaml
 steps:
   # after the steps that check out and build the server
-  - uses: kerlenton/mcpsnoop@<the release the README pins>
+  - uses: kerlenton/mcpsnoop@v0.32.0
     with:
       replay: tests/mcp/claude-code-session.jsonl
       server: node dist/index.js
@@ -168,12 +168,12 @@ earlier step started needs no command.
 
 ```yaml
 steps:
-  - uses: kerlenton/mcpsnoop@<the release the README pins>
+  - uses: kerlenton/mcpsnoop@v0.32.0
     with:
       replay: tests/mcp/claude-code-session.jsonl
       target: http://localhost:3000/mcp
       server: node dist/http.js
-      replay-args: --header "Authorization: Bearer ${{ secrets.MCP_TOKEN }}"
+      replay-args: '--header "Authorization: Bearer ${{ secrets.MCP_TOKEN }}"'
 ```
 
 ```bash
@@ -218,9 +218,9 @@ steps:
       anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
       prompt: Create a note that says hello, read it back, then list every note.
       claude_args: |
-        --mcp-config '{"mcpServers":{"notes":{"command":"npx","args":["-y","mcpsnoop","--trace-file","${{ runner.temp }}/mcp/notes.jsonl","--","node","${{ github.workspace }}/dist/index.js"]}}}'
+        --mcp-config '{"mcpServers":{"notes":{"command":"npx","args":["-y","mcpsnoop@0.32.0","--trace-file","${{ runner.temp }}/mcp/notes.jsonl","--","node","${{ github.workspace }}/dist/index.js"]}}}'
         --allowedTools mcp__notes__create_note,mcp__notes__get_note,mcp__notes__list_notes
-  - uses: kerlenton/mcpsnoop@<the release the README pins>
+  - uses: kerlenton/mcpsnoop@v0.32.0
     if: ${{ !cancelled() }}
     with:
       session: ${{ runner.temp }}/mcp
@@ -229,9 +229,9 @@ steps:
 
 `--trace-file` puts the capture where the next step looks for it, and makes the
 directory when it is not there yet. Give every server its own file in one
-directory, and `session` takes the directory. `npx` runs whichever mcpsnoop is
-newest, so pin it as `mcpsnoop@<version>` the way you pin the action, and
-`mcpsnoop http --trace-file` does the same for a server you reach over HTTP.
+directory, and `session` takes the directory. The example pins the npm package
+and the action to the same release. For an HTTP server, use
+`mcpsnoop http --trace-file` to record the session.
 
 ### A verdict from the same run
 

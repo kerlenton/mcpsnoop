@@ -12,12 +12,12 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-The bump comes first so that the tagged tree documents the release it is. It
-rewrites the versions a reader is meant to copy, which is the `uses:` lines in
-the README and in the skill, the example in `action.yml` and the `version` of
-the two plugin manifests, and prints what it changed. Between
-that push and the tag, `main` names a release that does not exist yet, which
-lasts a minute and breaks nothing.
+Run `make release-prep` before tagging. It updates the action references in
+`README.md`, `docs/CI.md`, `docs/DEBUGGING.md` and the skill, the npm version
+in the CI walkthrough, the example in `action.yml` and both plugin manifests.
+The action uses the full tag. npm and the plugin manifests omit the leading
+`v`. Review the diff and publish the matching tag promptly so readers can
+use the examples.
 
 The [release workflow](.github/workflows/release.yml) runs GoReleaser. It
 cross-compiles the binaries, builds the archives and `checksums.txt`, and
@@ -144,23 +144,15 @@ asks for two-factor authentication.
 So after a release lands, open it on the releases page, tick the box, and publish
 again.
 
-Skipping it breaks nothing. `uses: kerlenton/mcpsnoop@vX.Y.Z` resolves the
-repository at that git ref and never consults the Marketplace, which the action's
-own self-test proves on every pull request: it runs the action from the working
-tree, with no listing involved. What the box affects is the version the listing
-advertises, so forgetting it leaves the page recommending an older release than
-the one that exists.
+The action resolves the tag in `uses:` directly from the repository.
+It runs even if you skip the Marketplace step. That step controls which
+version readers see on the listing.
 
-The listing body is this repository's README, read from the default branch rather
-than from the release, so a documentation fix reaches the page without
-republishing anything. The version beside it comes from the release, so the two
-drift: after a tag, the sidebar advertises the new version while the snippet in
-the text still pins the old one, and the reader copies the snippet. `make release-prep` at the top of this file is what bumps them, which is why it
-comes before the tag rather than after. `action/tests/docs_test.sh` keeps the two
-`uses:` lines consistent with each other and fails when they fall behind the
-newest release tag, which CI fetches for it. It still cannot bump them, so this
-stays a step, and the check is what catches it skipped, as it was for v0.22.0 and
-v0.23.0.
+The listing uses the README from the default branch and the release version
+from the Marketplace. Run `make release-prep` to keep them aligned.
+`action/tests/docs_test.sh` checks that the README, the guides and the skill
+agree on the action version, that the npm example uses the same release,
+and that the README does not lag behind the newest stable tag fetched by CI.
 
 The listing is keyed on the `name` field in `action.yml`, not on the repository,
 so that field must not change. Do not rename `action.yml` to `action.yaml`

@@ -219,16 +219,10 @@ real session. The [action](../README.md#the-github-action) installs mcpsnoop,
 replays the recording against the server the job has just built, checks the
 capture that produces, and fails on a regression against the recording as well.
 
-Copy the `uses:` line from the README's own example, in
-[The GitHub Action](../README.md#the-github-action). That one is pinned to a
-release that exists, the pin is bumped with every release, and a test fails
-when it falls behind, so it is the line to copy rather than one typed from
-here. With it in place:
-
 ```yaml
 steps:
   # after the steps that check out and build the server
-  - uses: kerlenton/mcpsnoop@<the release the README pins>
+  - uses: kerlenton/mcpsnoop@v0.32.0
     with:
       replay: tests/mcp/create-issue-labels.jsonl
       server: python3 server.py
