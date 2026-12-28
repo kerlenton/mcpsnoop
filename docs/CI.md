@@ -15,7 +15,7 @@ Use `replay --exit-code` to catch regressions against a known-good session. Use 
 ```yaml
 steps:
   # after the steps that check out and build the server
-  - uses: kerlenton/mcpsnoop@v0.32.0
+  - uses: kerlenton/mcpsnoop@v0.32.1
     with:
       upload-sarif: false
       replay: tests/mcp/session.jsonl
@@ -46,7 +46,7 @@ Set `target` to a test endpoint. Include `server` to start it in this step or om
 
 ```yaml
 steps:
-  - uses: kerlenton/mcpsnoop@v0.32.0
+  - uses: kerlenton/mcpsnoop@v0.32.1
     with:
       upload-sarif: false
       replay: tests/mcp/session.jsonl
@@ -80,7 +80,7 @@ Check a recording without installing mcpsnoop. The shell reads the file on
 the host and passes it to the container through standard input.
 
 ```bash
-docker run --rm -i kerlenton/mcpsnoop:0.32.0 check - < tests/mcp/session.jsonl
+docker run --rm -i kerlenton/mcpsnoop:0.32.1 check - < tests/mcp/session.jsonl
 ```
 
 [Docker Hub](https://hub.docker.com/r/kerlenton/mcpsnoop) and
@@ -89,7 +89,7 @@ serve the same Linux image for amd64 and arm64. For example, use the GHCR
 image to save a [JUnit report](checks/REPORTS.md#junit) on the host.
 
 ```bash
-docker run --rm -i ghcr.io/kerlenton/mcpsnoop:0.32.0 check --format junit - \
+docker run --rm -i ghcr.io/kerlenton/mcpsnoop:0.32.1 check --format junit - \
   < tests/mcp/session.jsonl > report.xml
 ```
 
@@ -162,9 +162,9 @@ steps:
       anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
       prompt: Create a note that says hello, read it back, then list every note.
       claude_args: |
-        --mcp-config '{"mcpServers":{"notes":{"command":"npx","args":["-y","mcpsnoop@0.32.0","--trace-file","${{ runner.temp }}/mcp/notes.jsonl","--","node","${{ github.workspace }}/dist/index.js"]}}}'
+        --mcp-config '{"mcpServers":{"notes":{"command":"npx","args":["-y","mcpsnoop@0.32.1","--trace-file","${{ runner.temp }}/mcp/notes.jsonl","--","node","${{ github.workspace }}/dist/index.js"]}}}'
         --allowedTools mcp__notes__create_note,mcp__notes__get_note,mcp__notes__list_notes
-  - uses: kerlenton/mcpsnoop@v0.32.0
+  - uses: kerlenton/mcpsnoop@v0.32.1
     if: ${{ !cancelled() }}
     with:
       upload-sarif: false

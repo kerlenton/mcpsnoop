@@ -11,15 +11,6 @@ on:
       tag:
         required: true
         type: string
-    secrets:
-      DOCKERHUB_TOKEN:
-        required: true
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing GitHub release tag, for example v0.32.0
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -59,50 +50,3 @@ jobs:
           ' <<'JSONL'
           {"session_id":"ci","server_label":"ci","seq":1,"ts":"2026-01-01T00:00:00Z","direction":"c2s","transport":"stdio","raw":{"jsonrpc":"2.0","method":"notifications/initialized"}}
           JSONL
-
-  publish:
-    needs: check
-    if: >-
-      github.repository == 'kerlenton/mcpsnoop' &&
-      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
-    permissions:
-      contents: read
-      packages: write
-    runs-on: ubuntu-latest
-    concurrency: mcpsnoop-image
-    env:
-      TAG: ${{ inputs.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Prepare both architectures
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash container/prepare.sh "$TAG" "$RUNNER_TEMP/image"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Sign in to the registries
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          : "${HUB_TOKEN:?Set the DOCKERHUB_TOKEN repository secret}"
-          printf '%s' "$HUB_TOKEN" | docker login --username kerlenton --password-stdin
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - name: Publish the same multi-platform image to both registries
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=${TAG#v}
-          latest=$(gh release view --json tagName --jq .tagName)
-          tags=()
-          for image in ghcr.io/kerlenton/mcpsnoop docker.io/kerlenton/mcpsnoop; do
-            tags+=(-t "$image:$version")
-            if [[ "$TAG" == "$latest" && "$TAG" != *-* ]]; then
-              tags+=(-t "$image:latest")
-            fi
-          done
-          docker buildx build --platform linux/amd64,linux/arm64 --push \
-            -f container/Dockerfile "${tags[@]}" \
-            --label "org.opencontainers.image.version=$version" "$RUNNER_TEMP/image"

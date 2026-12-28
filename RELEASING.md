@@ -56,10 +56,15 @@ If you rename the workflow, update every trusted publisher. A new platform packa
 
 ## Container image
 
-The [image workflow](.github/workflows/image.yml) runs after GoReleaser,
-independently of npm. It verifies each Linux archive against `checksums.txt`
-and publishes one multi-platform image to `kerlenton/mcpsnoop` on Docker Hub
-and `ghcr.io/kerlenton/mcpsnoop` on GitHub. Both use the release number
+Pull requests that change the container or its workflows run the
+[image checks](.github/workflows/image.yml) against the latest published
+release on Linux amd64 and arm64.
+
+Only a pushed `v*` tag triggers image publication. After GoReleaser publishes
+the archives, the [release workflow](.github/workflows/release.yml) checks
+both architectures against that tag. Once both checks pass, it publishes the
+multi-platform image to `kerlenton/mcpsnoop` on Docker Hub and
+`ghcr.io/kerlenton/mcpsnoop` on GitHub. Both use the release number
 without `v`. Only the current stable GitHub release also gets `latest`.
 
 ### First publication
@@ -67,9 +72,9 @@ without `v`. Only the current stable GitHub release also gets `latest`.
 1. Create the public Docker Hub repository `kerlenton/mcpsnoop`. Add a Docker Hub
    personal access token with read and write permissions as the GitHub Actions
    repository secret `DOCKERHUB_TOKEN`. GHCR uses the built-in `GITHUB_TOKEN`.
-2. To publish an existing release, open **Actions → Container image → Run workflow**.
-   Select `main` and enter the full release tag. This path leaves npm and the GitHub
-   release untouched. Use it to retry a failed image publication too.
+2. Push the release tag as described in [Stable release](#stable-release).
+   If publication fails, rerun the failed job on the original tag run.
+   The manual release workflow only retries npm.
 3. In the GitHub package settings, change the container package visibility to
    **Public** after the first push. Check the image from both registries.
 

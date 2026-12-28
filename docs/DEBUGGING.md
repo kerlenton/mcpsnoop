@@ -123,7 +123,7 @@ Commit only the reviewed, synthetic fixture. Run this step after building the te
 ```yaml
 steps:
   # after the steps that check out and build the server
-  - uses: kerlenton/mcpsnoop@v0.32.0
+  - uses: kerlenton/mcpsnoop@v0.32.1
     with:
       replay: tests/mcp/create-issue-labels.jsonl
       upload-sarif: false
