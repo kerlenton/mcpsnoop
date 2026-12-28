@@ -1,0 +1,52 @@
+name: Container image
+
+on:
+  pull_request:
+    paths:
+      - 'container/**'
+      - '.github/workflows/image.yml'
+      - '.github/workflows/release.yml'
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: release
+        name: Select a published release
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            TAG=$(gh release view --json tagName --jq .tagName)
+          fi
+          bash container/prepare.sh "$TAG" "$RUNNER_TEMP/image"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Check the CLI, shell and stdin
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          docker build -f container/Dockerfile -t mcpsnoop:test "$RUNNER_TEMP/image"
+          test "$(docker run --rm mcpsnoop:test --version)" = "mcpsnoop ${TAG#v}"
+          docker run --rm -i --entrypoint sh mcpsnoop:test -ec '
+            test "$(id -u)" -ne 0
+            test -s /etc/ssl/certs/ca-certificates.crt
+            mcpsnoop --version | grep "^mcpsnoop "
+            mcpsnoop check -
+          ' <<'JSONL'
+          {"session_id":"ci","server_label":"ci","seq":1,"ts":"2026-01-01T00:00:00Z","direction":"c2s","transport":"stdio","raw":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+          JSONL

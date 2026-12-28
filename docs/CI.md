@@ -2,7 +2,7 @@
 
 Use `replay --exit-code` to catch regressions against a known-good session. Use `check` to catch failures in a single run, including a call that failed in both versions. The [GitHub Action](../README.md#the-github-action) runs both when you supply `replay`.
 
-[All guides](README.md) · [Replay](#replay-a-recording-against-every-build) · [Check a capture](#check-a-capture) · [Exit codes](#exit-codes) · [Signals](#what-each-signal-catches) · [Reports](checks/REPORTS.md)
+[All guides](README.md) · [Replay](#replay-a-recording-against-every-build) · [Check a capture](#check-a-capture) · [Docker](#docker) · [Exit codes](#exit-codes) · [Signals](#what-each-signal-catches) · [Reports](checks/REPORTS.md)
 
 ## Replay a recording against every build
 
@@ -15,7 +15,7 @@ Use `replay --exit-code` to catch regressions against a known-good session. Use 
 ```yaml
 steps:
   # after the steps that check out and build the server
-  - uses: kerlenton/mcpsnoop@v0.32.0
+  - uses: kerlenton/mcpsnoop@v0.32.1
     with:
       upload-sarif: false
       replay: tests/mcp/session.jsonl
@@ -46,7 +46,7 @@ Set `target` to a test endpoint. Include `server` to start it in this step or om
 
 ```yaml
 steps:
-  - uses: kerlenton/mcpsnoop@v0.32.0
+  - uses: kerlenton/mcpsnoop@v0.32.1
     with:
       upload-sarif: false
       replay: tests/mcp/session.jsonl
@@ -73,6 +73,29 @@ mcpsnoop check --expect-tool search --forbid-tool delete --max-duration 2s artif
 Pass a session ID, a JSONL file, a directory or several paths. Use `-` for stdin. Omitting the input selects the newest saved session. Each session is checked separately. A failure in any session fails the run. Empty files in a directory are skipped.
 
 **`--fail-on` replaces the defaults.** Keep `error,invalid,warn` in the list if you want those signals to keep failing the job. Assertions apply independently.
+
+### Docker
+
+Check a recording without installing mcpsnoop. The shell reads the file on
+the host and passes it to the container through standard input.
+
+```bash
+docker run --rm -i kerlenton/mcpsnoop:0.32.1 check - < tests/mcp/session.jsonl
+```
+
+[Docker Hub](https://hub.docker.com/r/kerlenton/mcpsnoop) and
+[GHCR](https://github.com/kerlenton/mcpsnoop/pkgs/container/mcpsnoop)
+serve the same Linux image for amd64 and arm64. For example, use the GHCR
+image to save a [JUnit report](checks/REPORTS.md#junit) on the host.
+
+```bash
+docker run --rm -i ghcr.io/kerlenton/mcpsnoop:0.32.1 check --format junit - \
+  < tests/mcp/session.jsonl > report.xml
+```
+
+The image runs as a non-root user with `mcpsnoop` as its entrypoint.
+For `replay`, use a reachable [HTTP test server](#over-http) or include
+your server and its runtime in a derived image.
 
 ## Exit codes
 
@@ -139,9 +162,9 @@ steps:
       anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
       prompt: Create a note that says hello, read it back, then list every note.
       claude_args: |
-        --mcp-config '{"mcpServers":{"notes":{"command":"npx","args":["-y","mcpsnoop@0.32.0","--trace-file","${{ runner.temp }}/mcp/notes.jsonl","--","node","${{ github.workspace }}/dist/index.js"]}}}'
+        --mcp-config '{"mcpServers":{"notes":{"command":"npx","args":["-y","mcpsnoop@0.32.1","--trace-file","${{ runner.temp }}/mcp/notes.jsonl","--","node","${{ github.workspace }}/dist/index.js"]}}}'
         --allowedTools mcp__notes__create_note,mcp__notes__get_note,mcp__notes__list_notes
-  - uses: kerlenton/mcpsnoop@v0.32.0
+  - uses: kerlenton/mcpsnoop@v0.32.1
     if: ${{ !cancelled() }}
     with:
       upload-sarif: false

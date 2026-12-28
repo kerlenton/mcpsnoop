@@ -74,7 +74,8 @@ brew install mcpsnoop
 go install github.com/kerlenton/mcpsnoop/cmd/mcpsnoop@latest
 ```
 
-You can also [download a prebuilt binary](https://github.com/kerlenton/mcpsnoop/releases).
+You can also [download a prebuilt binary](https://github.com/kerlenton/mcpsnoop/releases)
+or [run mcpsnoop in Docker](docs/CI.md#docker).
 
 ### Record a session
 
@@ -116,7 +117,7 @@ Run `mcpsnoop check replayed.jsonl` to inspect the new run on its own. By defaul
 After checkout and build, add this step to your GitHub Actions job. Use a reviewed test recording committed to the repository.
 
 ```yaml
-- uses: kerlenton/mcpsnoop@v0.32.0
+- uses: kerlenton/mcpsnoop@v0.32.1
   with:
     replay: tests/mcp/session.jsonl
     server: node dist/index.js
@@ -130,7 +131,7 @@ The action replays the session and checks the new capture. This example keeps co
 Already recorded a session earlier in the job? Use `session` to check it directly. This example uploads findings to GitHub code scanning. Grant the job `security-events: write` and `contents: read`, or disable the upload.
 
 ```yaml
-- uses: kerlenton/mcpsnoop@v0.32.0
+- uses: kerlenton/mcpsnoop@v0.32.1
   with:
     session: artifacts/session.jsonl
     upload-sarif: true

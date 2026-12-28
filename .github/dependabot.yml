@@ -20,3 +20,7 @@ updates:
       clientmatrix:
         patterns:
           - "*"
+  - package-ecosystem: docker
+    directory: /container
+    schedule:
+      interval: weekly

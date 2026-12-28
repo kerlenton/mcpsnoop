@@ -141,7 +141,7 @@ Verify whether the client, server or fixture needs to change. Record the correct
 Check a committed, reviewed capture in GitHub Actions.
 
 ```yaml
-- uses: kerlenton/mcpsnoop@v0.32.0
+- uses: kerlenton/mcpsnoop@v0.32.1
   with:
     upload-sarif: false
     session: tests/mcp/session.jsonl

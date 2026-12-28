@@ -4,7 +4,7 @@ on:
   push:
     tags:
       - "v*"
-  # The npm half can be re-run on its own. A version cannot be replaced once it
+  # The npm job can be re-run on its own. A version cannot be replaced once it
   # is on npm, so a release that failed partway through has to be finishable
   # without rebuilding and re-publishing the GitHub release it already made.
   workflow_dispatch:
@@ -148,3 +148,59 @@ jobs:
             echo "publishing $name@$version"
             npm publish "dist/npm/$name" --provenance --access public --tag "$dist_tag"
           done
+
+  image-check:
+    needs: goreleaser
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/image.yml
+    with:
+      tag: ${{ github.ref_name }}
+
+  publish:
+    name: Publish container image
+    needs: image-check
+    if: >-
+      github.repository == 'kerlenton/mcpsnoop' &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    concurrency: mcpsnoop-image
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare both architectures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash container/prepare.sh "$TAG" "$RUNNER_TEMP/image"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Sign in to the registries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          : "${HUB_TOKEN:?Set the DOCKERHUB_TOKEN repository secret}"
+          printf '%s' "$HUB_TOKEN" | docker login --username kerlenton --password-stdin
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Publish the same multi-platform image to both registries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${TAG#v}
+          latest=$(gh release view --json tagName --jq .tagName)
+          tags=()
+          for image in ghcr.io/kerlenton/mcpsnoop docker.io/kerlenton/mcpsnoop; do
+            tags+=(-t "$image:$version")
+            if [[ "$TAG" == "$latest" && "$TAG" != *-* ]]; then
+              tags+=(-t "$image:latest")
+            fi
+          done
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            -f container/Dockerfile "${tags[@]}" \
+            --label "org.opencontainers.image.version=$version" "$RUNNER_TEMP/image"
