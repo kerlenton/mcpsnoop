@@ -8,14 +8,8 @@ own native file tools and you would see only the handshake.
 
 ## Setup
 
-Put mcpsnoop on your PATH.
-
-```bash
-npm i -g mcpsnoop
-```
-
-Or `go install github.com/kerlenton/mcpsnoop/cmd/mcpsnoop@latest` if you have a
-Go toolchain, or `brew install mcpsnoop`.
+[Install mcpsnoop](../README.md#install) with npm, Homebrew or Go, or
+download a prebuilt binary. Make sure `mcpsnoop` is on your PATH.
 
 Wrap the server with mcpsnoop in your client. For Claude Code, one command does
 it.

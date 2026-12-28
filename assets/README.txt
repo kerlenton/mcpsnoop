@@ -1,5 +1,24 @@
 mcpsnoop brand assets
-=======================
+=====================
+
+The project README and landing page use the same mark and wordmark.
+Use the files in brand/ for new documentation.
+
+  brand/lockup-light.svg     full logo for light backgrounds
+  brand/lockup-dark.svg      full logo for dark backgrounds
+  brand/mark-light.svg       symbol for light backgrounds
+  brand/mark-dark.svg        symbol for dark backgrounds
+
+Ink #15161A     Paper #F7F8FA     Center dot #DC343E
+Wordmark DM Sans Bold with the landing page's spacing, outlined as paths.
+The SVGs have transparent backgrounds and no external dependencies.
+The typeface license is in brand/OFL-DM-Sans.txt.
+
+Legacy artwork
+==============
+
+Previous assets remain at their original paths for existing links.
+The following notes apply only to the previous set.
 
 Accent     signal blue   #1FB6FF
 Base       near-black     #0B0E14

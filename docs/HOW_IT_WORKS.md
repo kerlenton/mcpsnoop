@@ -1,7 +1,20 @@
 # How it works
 
-The two roles and the picture are in the [README](../README.md#how-it-works).
-This page is what bounds their memory and their disk.
+The client starts `mcpsnoop -- <server>` as a shim. It forwards stdio traffic
+and sends a copy of each frame to the local hub. Run `mcpsnoop` to open
+the hub and live view. The shim and the hub can start in either order.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
+      <img alt="mcpsnoop sits in the pipe between your AI client and your MCP servers, copying every JSON-RPC frame to a live terminal UI" src="../assets/architecture-light.svg" width="760">
+  </picture>
+</p>
+
+See [Quick start with your own server](../README.md#quick-start-with-your-own-server)
+for configuration and [Review past sessions](POST_MORTEM.md) for log paths.
+
+## Memory and storage limits
 
 The hub loads the newest 100 saved sessions by default, keeping startup work
 bounded without deleting older traces. Use `mcpsnoop --history-limit N` to pick
