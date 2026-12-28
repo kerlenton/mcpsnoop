@@ -5,12 +5,12 @@ The client starts `mcpsnoop -- <server>`. The wrapper forwards stdio traffic, re
 [All guides](README.md) · [Record a session](../README.md#record-a-session) · [Storage](POST_MORTEM.md) · [Capture format](CAPTURE_FORMAT.md)
 
 <details>
-<summary>How frames reach the live terminal view</summary>
+<summary>How mcpsnoop records and displays a session</summary>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg">
-    <img alt="mcpsnoop sits in the pipe between your AI client and your MCP servers, copying every JSON-RPC frame to a live terminal UI" src="../assets/architecture-light.svg" width="760">
+    <img alt="mcpsnoop forwards messages between the MCP client and server, saves a local JSONL file and streams a copy to the live terminal view" src="../assets/architecture-light.svg" width="640">
   </picture>
 </p>
 
