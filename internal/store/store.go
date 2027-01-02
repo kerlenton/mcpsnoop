@@ -187,9 +187,10 @@ type call struct {
 	// mrtrState, its presence bit, and mrtrKeys park what an InputRequiredResult
 	// asked for. The retry uses a different JSON-RPC id, so these are also the
 	// evidence used to infer the link.
-	mrtrState    string
-	mrtrHasState bool
-	mrtrKeys     string
+	mrtrState         string
+	mrtrHasState      bool
+	mrtrStateScrubbed bool
+	mrtrKeys          string
 	// elicitations are the questions this operation put to the user, in the order
 	// the rounds arrived. A chain answered with a further InputRequiredResult adds
 	// to the same slice, so every round of one operation stays on the call it
@@ -841,7 +842,7 @@ func (s *Store) Ingest(e proxy.Envelope) EventView {
 			ev.warning = appendWarning(ev.warning, note)
 		}
 		var reused bool
-		if root, stateIssue, actions := sess.matchRetry(msg); root != nil {
+		if root, stateIssue, actions := sess.matchRetry(msg, e.Redacted); root != nil {
 			// A continuation, not a new call. Mapping the retry id onto the same
 			// call object lets completeCall find it, so the operation keeps one
 			// pending slot and one duration however many round trips it takes.
@@ -865,6 +866,7 @@ func (s *Store) Ingest(e proxy.Envelope) EventView {
 			}
 			root.mrtrState, root.mrtrKeys = "", ""
 			root.mrtrHasState = false
+			root.mrtrStateScrubbed = false
 			sess.unpark(root)
 			// The client's interval ends where the retry starts, and this is the hop
 			// the answers belong to. Counted here rather than from the timeline, since
@@ -1609,6 +1611,7 @@ func (sess *session) answerCall(c *call, ts time.Time, msg proxy.RPCMessage, red
 		c.result = msg.Result
 		c.mrtrState = state.requestState
 		c.mrtrHasState = state.hasRequestState
+		c.mrtrStateScrubbed = partlyRedacted(redacted, state.requestState)
 		c.mrtrKeys = state.keys
 		// Recorded here rather than derived on read, because a bounded live store
 		// releases frame bodies as it goes and the question would be gone by the
@@ -2207,23 +2210,33 @@ func parseInputRequired(raw json.RawMessage) (inputRequired, bool) {
 // request it continues, plus what it answered.
 //
 // The link is inferred from keys and requestState alone, exactly as before.
-// actions rides along because the same bytes hold it and parsing the params
-// twice to reach it would be reading the same frame for two halves of one fact.
-func retrySignals(params json.RawMessage) (state string, hasState bool, keys string, actions map[string]string) {
+// Decode the answers separately so a scrubbed map cannot discard a surviving
+// opaque state, and extract actions only from the answers that remain visible.
+func retrySignals(params json.RawMessage, redacted bool) (state string, hasState bool, keys string, actions map[string]string) {
 	if len(params) == 0 {
 		return "", false, "", nil
 	}
 	var p struct {
-		RequestState   *string                    `json:"requestState"`
-		InputResponses map[string]json.RawMessage `json:"inputResponses"`
+		RequestState   *string         `json:"requestState"`
+		InputResponses json.RawMessage `json:"inputResponses"`
 	}
 	if json.Unmarshal(params, &p) != nil {
 		return "", false, "", nil
 	}
+	var responses map[string]json.RawMessage
+	if len(p.InputResponses) > 0 && json.Unmarshal(p.InputResponses, &responses) != nil {
+		// Whole-key/path redaction replaces the map with a string. That hides
+		// the answers, not the independently observable state. Only accept
+		// this exception for our own redaction, not arbitrary malformed maps.
+		var marker string
+		if json.Unmarshal(p.InputResponses, &marker) != nil || !unverifiableAfterRedaction(redacted, marker) {
+			return "", false, "", nil
+		}
+	}
 	if p.RequestState != nil {
 		state, hasState = *p.RequestState, true
 	}
-	return state, hasState, sortedKeySet(p.InputResponses), elicitActions(p.InputResponses)
+	return state, hasState, sortedKeySet(responses), elicitActions(responses)
 }
 
 // sortedKeySet renders a key set so two of them can be compared as strings.
@@ -2319,14 +2332,17 @@ func (sess *session) unpark(c *call) {
 // match is conclusive on its own. Otherwise the fallback needs the method, the
 // operation name and the full set of answered keys to agree, and gives up when
 // more than one parked operation fits, since a wrong link is worse than no link.
-func (sess *session) matchRetry(msg proxy.RPCMessage) (*call, MRTRStateIssue, map[string]string) {
-	state, hasState, keys, actions := retrySignals(msg.Params)
+func (sess *session) matchRetry(msg proxy.RPCMessage, redacted bool) (*call, MRTRStateIssue, map[string]string) {
+	state, hasState, keys, actions := retrySignals(msg.Params, redacted)
+	scrubbed := partlyRedacted(redacted, state)
 	if !hasState && keys == "" {
 		return nil, "", nil
 	}
-	if hasState {
+	// Distinct server states can share the same redaction marker (including
+	// a partially masked value). Their equality is not evidence of a link.
+	if hasState && !scrubbed {
 		for _, c := range sess.awaiting {
-			if c.state == Pending && c.mrtrHasState && c.mrtrState == state {
+			if c.state == Pending && c.mrtrHasState && !c.mrtrStateScrubbed && c.mrtrState == state {
 				return c, "", actions
 			}
 		}
@@ -2349,10 +2365,10 @@ func (sess *session) matchRetry(msg proxy.RPCMessage) (*call, MRTRStateIssue, ma
 	// nothing that is ambiguous here becomes unambiguous there.
 	name := operationName(msg)
 	if c, matches := sess.fallbackRetryMatch(msg, name, keys, hasState, true); matches == 1 {
-		return c, classifyMRTRState(c, state, hasState), actions
+		return c, classifyMRTRState(c, state, hasState, scrubbed), actions
 	}
 	if c, matches := sess.fallbackRetryMatch(msg, name, keys, hasState, false); matches == 1 {
-		return c, classifyMRTRState(c, state, hasState), actions
+		return c, classifyMRTRState(c, state, hasState, scrubbed), actions
 	}
 	return nil, "", nil
 }
@@ -2391,13 +2407,13 @@ func (sess *session) fallbackRetryMatch(msg proxy.RPCMessage, name, keys string,
 // operation name alone would catch it, but would also fuse two genuinely
 // separate calls to the same tool, and a wrong link is worse than a missed one.
 // See TestMRTRCannotSeeTamperingOnAStateOnlyExchange.
-func classifyMRTRState(c *call, retryState string, retryHasState bool) MRTRStateIssue {
+func classifyMRTRState(c *call, retryState string, retryHasState, retryStateScrubbed bool) MRTRStateIssue {
 	switch {
 	case c.mrtrHasState && !retryHasState:
 		return MRTRStateMissing
 	case !c.mrtrHasState && retryHasState:
 		return MRTRStateInvented
-	case c.mrtrHasState && retryHasState && c.mrtrState != retryState:
+	case c.mrtrHasState && retryHasState && !c.mrtrStateScrubbed && !retryStateScrubbed && c.mrtrState != retryState:
 		return MRTRStateChanged
 	default:
 		return ""

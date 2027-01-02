@@ -488,3 +488,67 @@ func TestAnUnreadableAnswerIsNotAnEmptyOne(t *testing.T) {
 		t.Fatalf("releasing a body changed a timing: %+v", in)
 	}
 }
+
+// A common privacy rule can turn distinct real request states into the same
+// literal placeholder. It is not evidence that a retry belongs to either.
+func TestMRTRRedactedStateDoesNotResolveAmbiguity(t *testing.T) {
+	for _, whole := range []bool{false, true} {
+		t.Run(fmt.Sprintf("whole_responses=%v", whole), func(t *testing.T) {
+			s := New()
+			t0 := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+			keys := []string{"requestState"}
+			if whole {
+				keys = append(keys, "inputResponses")
+			}
+			redactor := proxy.NewRedactor(proxy.RedactConfig{Keys: keys})
+			for i, id := range []string{"1", "2"} {
+				s.Ingest(req(uint64(2*i+1), t0, proxy.ClientToServer, id, "tools/call", `{"name":"book"}`))
+				s.Ingest(redactor.RedactEnvelope(resp(uint64(2*i+2), t0.Add(time.Second), proxy.ServerToClient, id,
+					fmt.Sprintf(`"result":{"resultType":"input_required","requestState":"state-%d","inputRequests":{"who":{"method":"elicitation/create"}}}`, i))))
+			}
+			retry := redactor.RedactEnvelope(req(5, t0.Add(2*time.Second), proxy.ClientToServer, "3", "tools/call",
+				`{"name":"book","requestState":"state-1","inputResponses":{"who":{"action":"accept"}}}`))
+			ev := s.Ingest(retry)
+			if ev.MRTRRoot != "" {
+				t.Errorf("redacted/ambiguous state linked to %q", ev.MRTRRoot)
+			}
+			if len(s.Interactions("s1")) != 3 {
+				t.Error("ambiguous request was folded into another interaction")
+			}
+		})
+	}
+}
+
+func TestMRTRRedactedStateKeepsOnlySurvivingEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, issued, retry string
+		cfg                 proxy.RedactConfig
+		wantLink            bool
+	}{
+		{"unique keys, state scrubbed", "issued", "changed",
+			proxy.RedactConfig{Keys: []string{"requestState"}}, true},
+		{"both state and responses scrubbed", "issued", "issued",
+			proxy.RedactConfig{Keys: []string{"requestState", "inputResponses"}}, false},
+		{"partial state scrubbed", "prefix-state-1", "prefix-state-2",
+			proxy.RedactConfig{ValuePatterns: []string{"state-[0-9]+"}, Keys: []string{"inputResponses"}}, false},
+		{"literal marker with no redaction", "[REDACTED]", "[REDACTED]",
+			proxy.RedactConfig{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New()
+			t0 := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+			redactor := proxy.NewRedactor(tc.cfg)
+			s.Ingest(req(1, t0, proxy.ClientToServer, "1", "tools/call", `{"name":"book"}`))
+			s.Ingest(redactor.RedactEnvelope(resp(2, t0.Add(time.Second), proxy.ServerToClient, "1",
+				fmt.Sprintf(`"result":{"resultType":"input_required","requestState":%q,"inputRequests":{"who":{"method":"elicitation/create"}}}`, tc.issued))))
+			ev := s.Ingest(redactor.RedactEnvelope(req(3, t0.Add(2*time.Second), proxy.ClientToServer, "2", "tools/call",
+				fmt.Sprintf(`{"name":"book","requestState":%q,"inputResponses":{"who":{"action":"accept"}}}`, tc.retry))))
+			if linked := ev.MRTRRoot == "1"; linked != tc.wantLink {
+				t.Errorf("linked=%v, want %v", linked, tc.wantLink)
+			}
+			if ev.MRTRStateIssue != "" {
+				t.Errorf("invented state comparison: %q", ev.MRTRStateIssue)
+			}
+		})
+	}
+}
