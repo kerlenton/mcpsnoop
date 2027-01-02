@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -643,5 +645,120 @@ func TestSinkCloseSendsACancelledCallStillWaiting(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("closing the sink dropped a cancelled call that was waiting for its answer")
+	}
+}
+
+// Whole-value scrubbing must not hide a surviving, independently valid state.
+// Exercise the same redacted observations through the live sink and a JSONL
+// round trip, rather than reconstructing the retry from unredacted input.
+func TestMRTRWholeResponseRedactionLiveAndDisk(t *testing.T) {
+	received := make(chan []byte, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+		}
+		received <- body
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	envelopes := mrtrEnvelopes()
+	const canary = "synthetic-answer-320"
+	envelopes[4].Raw = json.RawMessage(strings.Replace(string(envelopes[4].Raw),
+		`"action":"accept"`, `"action":"accept","content":{"answer":"`+canary+`"}`, 1))
+	redactor := proxy.NewRedactor(proxy.RedactConfig{Keys: []string{"inputResponses"}})
+	var recording bytes.Buffer
+	sink := New(Config{Endpoint: server.URL})
+	defer sink.Close()
+	for _, env := range envelopes {
+		observed := redactor.RedactEnvelope(env)
+		if err := json.NewEncoder(&recording).Encode(observed); err != nil {
+			t.Fatal(err)
+		}
+		sink.Emit(observed)
+	}
+	if strings.Contains(recording.String(), canary) || !strings.Contains(recording.String(), `"inputResponses":"[REDACTED]"`) {
+		t.Fatal("capture did not preserve whole-field redaction")
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var posts [][]byte
+	for len(received) > 0 {
+		posts = append(posts, <-received)
+	}
+
+	path := filepath.Join(t.TempDir(), "redacted.jsonl")
+	if err := os.WriteFile(path, recording.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, id, err := exporter.LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := exporter.Build(st, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk bytes.Buffer
+	if err := exporter.WriteOTLP(&disk, data); err != nil {
+		t.Fatal(err)
+	}
+	for name, payloads := range map[string][][]byte{"live": posts, "disk": {disk.Bytes()}} {
+		spans := spansByID(t, payloads...)
+		var parent string
+		var hops []map[string]json.RawMessage
+		for id, raw := range spans {
+			if strings.Contains(raw, canary) {
+				t.Errorf("%s exposes scrubbed answer", name)
+			}
+			var sp map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(raw), &sp); err != nil {
+				t.Fatal(err)
+			}
+			switch string(sp["name"]) {
+			case `"execute_tool book_flight"`:
+				parent = id
+			case `"tools/call book_flight"`:
+				hops = append(hops, sp)
+			}
+		}
+		if len(spans) != 4 || parent == "" || len(hops) != 2 {
+			t.Errorf("%s: %d spans, parent present=%v, %d booking hops; want four spans, one parent and two hops", name, len(spans), parent != "", len(hops))
+			continue
+		}
+		ids := make(map[string]bool)
+		for _, hop := range hops {
+			if string(hop["parentSpanId"]) != strconv.Quote(parent) {
+				t.Errorf("%s: booking hop has wrong parent", name)
+			}
+			var attrs []struct {
+				Key   string `json:"key"`
+				Value struct {
+					String string `json:"stringValue"`
+				} `json:"value"`
+			}
+			if err := json.Unmarshal(hop["attributes"], &attrs); err != nil {
+				t.Fatal(err)
+			}
+			for _, attr := range attrs {
+				if attr.Key == "jsonrpc.request.id" {
+					ids[attr.Value.String] = true
+				}
+			}
+		}
+		if len(ids) != 2 || !ids["1"] || !ids["2"] {
+			t.Errorf("%s: request ids %v, want 1 and 2", name, ids)
+		}
+	}
+	live, exported := spansByID(t, posts...), spansByID(t, disk.Bytes())
+	if len(live) != len(exported) {
+		t.Errorf("live/disk span count differs: %d/%d", len(live), len(exported))
+	}
+	for id, want := range exported {
+		if live[id] != want {
+			t.Errorf("live/disk span %s differs", id)
+		}
 	}
 }
