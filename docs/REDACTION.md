@@ -42,6 +42,7 @@ mcpsnoop export -T json session.jsonl --redact-secrets --redact-key project_toke
 - **Headers.** `Mcp-Param-*` and `Mcp-Name` follow the fields they mirror. Review labels, `Mcp-Method`, `MCP-Protocol-Version`, trace context and HTTP status separately.
 - **Schemas.** Key rules preserve the structures of `inputSchema` and `outputSchema` in `tools/list`. The exemption stops at `default`, `const`, `examples` and `enum`. Use a path to target schema data. Value matching skips `type` and `x-mcp-header`. An argument named `inputSchema` has no special treatment.
 - **Free text.** Only `--redact-value` matches inside strings, stderr and non-JSON frames. Regexes may also remove harmless text.
+- **Multi-round-trip requests.** Whole-field redaction of `inputResponses` hides the answered keys and values. An intact `requestState` can still link the retry. A redacted state is not compared as an opaque identifier: only surviving, unambiguous answered keys can support the fallback link. If both are hidden, some hops cannot be correlated from the recording.
 
 ## Checks and replay
 
